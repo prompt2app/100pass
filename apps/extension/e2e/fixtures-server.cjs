@@ -1,0 +1,307 @@
+// Fixture site for the 百密 autofill harness. Hostnames are *.localhost (resolve to 127.0.0.1 in Chromium):
+//   blog.pass100test.localhost   top-level "host" pages (like blog.csdn.net)
+//   passport.pass100test.localhost  cross-origin login iframe (like passport.csdn.net); same site as blog
+//   evil.localhost               unrelated third-party frame with a password form (must never be filled)
+// Run: node fixtures-server.cjs <port>
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+
+const PORT = Number(process.argv[2] || 8790);
+const DESKTOP_NM = path.join(__dirname, "../../desktop/node_modules");
+const REACT_DIR = path.join(DESKTOP_NM, "react/cjs");
+const RDOM_DIR = path.join(DESKTOP_NM, "react-dom/cjs");
+const SCHED = path.join(DESKTOP_NM, ".pnpm/scheduler@0.28.0/node_modules/scheduler/cjs/scheduler.development.js");
+
+// Real React 19 build, loaded through a tiny CJS shim (no bundler needed).
+function reactBundle() {
+  const src = {
+    scheduler: fs.readFileSync(SCHED, "utf8"),
+    react: fs.readFileSync(path.join(REACT_DIR, "react.development.js"), "utf8"),
+    "react-dom": fs.readFileSync(path.join(RDOM_DIR, "react-dom.development.js"), "utf8"),
+    "react-dom-client": fs.readFileSync(path.join(RDOM_DIR, "react-dom-client.development.js"), "utf8"),
+  };
+  return `(function(){
+var modules = {};
+function req(n){ if(!(n in modules)) throw new Error("no module " + n); return modules[n]; }
+function def(name, code){
+  var module = { exports: {} }; var exports = module.exports; var process = { env: { NODE_ENV: "development" } };
+  new Function("module", "exports", "require", "process", code)(module, exports, req, process);
+  modules[name] = module.exports;
+}
+def("scheduler", ${JSON.stringify(src.scheduler)});
+def("react", ${JSON.stringify(src.react)});
+def("react-dom", ${JSON.stringify(src["react-dom"])});
+def("react-dom-client", ${JSON.stringify(src["react-dom-client"])});
+window.React = modules.react;
+window.ReactDOMClient = modules["react-dom-client"];
+})();`;
+}
+
+const page = (title, body, extraHead = "") => `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${title}</title>
+<style>body{font:14px sans-serif;margin:24px} input{display:block;margin:8px 0;padding:6px;width:240px}
+button{padding:6px 14px} iframe{border:1px solid #888}
+.overlay{position:fixed;left:50%;top:60px;transform:translateX(-50%);background:#fff;padding:12px;box-shadow:0 2px 12px #0006;z-index:10}</style>
+${extraHead}</head><body>${body}</body></html>`;
+
+const LOGIN_FORM = `<form id="f" action="/done" method="post">
+  <input name="username" id="u" placeholder="用户名" autocomplete="username">
+  <input type="password" name="password" id="p" placeholder="密码" autocomplete="current-password">
+  <button id="submit">登录</button></form>`;
+
+// Login UI used inside the passport iframe: password tab visible, a hidden QR tab also has a password box.
+const PASSPORT_LOGIN = `<div id="pw-tab">
+  <input id="pu" placeholder="手机号/邮箱/用户名" autocomplete="username">
+  <input id="pp" type="password" placeholder="请输入密码">
+  <button id="pbtn" type="button">登录</button>
+  <div id="result"></div>
+</div>
+<div style="display:none"><input id="qrpw" type="password" placeholder="扫码 tab 密码（隐藏）"></div>
+<script>
+document.getElementById("pbtn").onclick = async function () {
+  // SPA login: no form submit, no navigation.
+  await fetch("/api/login", { method: "POST", body: JSON.stringify({ u: document.getElementById("pu").value }) });
+  document.getElementById("result").textContent = "登录成功";
+};
+</script>`;
+
+const routes = {
+  // ----- top-level pages on blog.pass100test.localhost -----
+  "/plain": (h) => page("plain", `<h3>plain form</h3>${LOGIN_FORM}`),
+  "/react": () =>
+    page(
+      "react",
+      `<h3>React controlled form</h3><div id="root"></div>
+<script src="/vendor/react.js"></script>
+<script>
+  var h = React.createElement;
+  function App() {
+    var st = React.useState({ u: "", p: "" }); var s = st[0], set = st[1];
+    var ready = s.u !== "" && s.p !== "";
+    return h("form", { id: "rf", onSubmit: function (e) { e.preventDefault(); } },
+      h("input", { id: "ru", placeholder: "用户名", autoComplete: "username", value: s.u,
+        onChange: function (e) { set({ u: e.target.value, p: s.p }); } }),
+      h("input", { id: "rp", type: "password", placeholder: "密码", autoComplete: "current-password", value: s.p,
+        onChange: function (e) { set({ u: s.u, p: e.target.value }); } }),
+      h("button", { id: "rsubmit", type: "submit", disabled: !ready }, "登录"),
+      h("div", { id: "status" }, ready ? "ready" : "not-ready"));
+  }
+  ReactDOMClient.createRoot(document.getElementById("root")).render(h(App));
+</script>`,
+      ""
+    ),
+  "/modal": (h) =>
+    page(
+      "modal",
+      `<h3>blog host page</h3><p>login modal below is a cross-origin iframe</p>
+<div class="overlay"><iframe id="login" src="http://passport.pass100test.localhost:${h.port}/embed-login" width="320" height="260"></iframe></div>`
+    ),
+  "/two-step": () =>
+    page(
+      "two-step",
+      `<h3>two step</h3><input id="u" placeholder="用户名" autocomplete="username">
+<button id="next" type="button">下一步</button>
+<div id="pwbox" style="display:none"><input id="p" type="password" placeholder="密码"><button id="go" type="button">登录</button></div>
+<script>document.getElementById("next").onclick = function(){ document.getElementById("pwbox").style.display = "block"; document.getElementById("p").focus(); };
+document.getElementById("go").onclick = function(){ document.body.dataset.submitted = "1"; };</script>`
+    ),
+  "/spa": () =>
+    page(
+      "spa",
+      `<h3>SPA login, no form submit</h3><input id="u" placeholder="用户名" autocomplete="username">
+<input id="p" type="password" placeholder="密码" autocomplete="current-password">
+<button id="go" type="button">登录</button><div id="msg"></div>
+<script>document.getElementById("go").onclick = async function(){
+  await fetch("/api/login", { method: "POST", body: "x" });
+  document.getElementById("msg").textContent = "signed in";
+};</script>`
+    ),
+  "/autofocus": () =>
+    page(
+      "autofocus",
+      `<h3>autofocus username before content script</h3>
+<input id="u" name="username" autofocus placeholder="用户名" autocomplete="username">
+<input id="p" type="password" placeholder="密码" autocomplete="current-password">`
+    ),
+  // Cross-SITE iframe (login.xsite.localhost is a different registrable domain) -> out-of-process frame.
+  "/modal-xsite": (h) =>
+    page(
+      "modal-xsite",
+      `<h3>blog host page, cross-site login iframe</h3>
+<div class="overlay"><iframe id="login" src="http://login.xsite.localhost:${h.port}/embed-login" width="320" height="260"></iframe></div>`
+    ),
+  "/mixed": (h) =>
+    page(
+      "mixed",
+      `<h3>page with passport + third-party frames</h3>
+<iframe id="login" src="http://passport.pass100test.localhost:${h.port}/embed-login" width="320" height="260"></iframe>
+<iframe id="evil" src="http://evil.localhost:${h.port}/frame-form" width="320" height="200"></iframe>`
+    ),
+  "/late": () =>
+    page(
+      "late",
+      `<h3>login modal appears later (SPA)</h3><button id="open" type="button">登录</button>
+<script>document.getElementById("open").onclick = function(){
+  setTimeout(function(){
+    var d = document.createElement("div"); d.className = "overlay"; d.id = "late-modal";
+    d.innerHTML = '<input id="lu" placeholder="手机号/邮箱/用户名" autocomplete="username"><input id="lp" type="password" placeholder="密码">';
+    document.body.appendChild(d);
+  }, 700);
+};</script>`
+    ),
+  // Captcha present and empty: the login must be filled but NOT submitted.
+  "/captcha": () =>
+    page(
+      "captcha",
+      `<h3>login with empty captcha</h3>
+<input id="cu" placeholder="用户名" autocomplete="username">
+<input id="cp" type="password" placeholder="密码" autocomplete="current-password">
+<input id="cc" placeholder="验证码">
+<button id="cgo" type="button">登录</button>
+<script>document.getElementById("cgo").onclick = function(){ document.body.dataset.submitted = "1"; };</script>`
+    ),
+  // React SPA login without any <form>: the button is disabled until both fields are set.
+  "/react-nofrom": () =>
+    page(
+      "react-nofrom",
+      `<h3>React login, no form</h3><div id="root"></div>
+<script src="/vendor/react.js"></script>
+<script>
+  var h = React.createElement;
+  function App() {
+    var st = React.useState({ u: "", p: "" }); var s = st[0], set = st[1];
+    var ready = s.u !== "" && s.p !== "";
+    return h("div", { id: "box" },
+      h("input", { id: "ru", placeholder: "用户名", autoComplete: "username", value: s.u,
+        onChange: function (e) { set({ u: e.target.value, p: s.p }); } }),
+      h("input", { id: "rp", type: "password", placeholder: "密码", autoComplete: "current-password", value: s.p,
+        onChange: function (e) { set({ u: s.u, p: e.target.value }); } }),
+      h("button", { id: "rgo", type: "button", disabled: !ready,
+        onClick: function () { window.__clicks = (window.__clicks || 0) + 1; } }, "登录"));
+  }
+  ReactDOMClient.createRoot(document.getElementById("root")).render(h(App));
+</script>`
+    ),
+  // CSDN-like login modal: host page (with a stray username-like input) + cross-origin iframe whose login
+  // button is disabled until input events update "state" (Vue-style), is not inside a <form>, and which has
+  // inactive captcha / slider containers in the DOM. ?btn=div renders the button as a styled <div>;
+  // ?captcha=1 makes a real, visible, unsolved slider appear.
+  "/modal-csdn": (h) =>
+    page(
+      "modal-csdn",
+      `<h3>blog host page</h3><input name="nickname" placeholder="昵称" id="stray">
+<div class="overlay"><iframe id="login" src="http://passport.pass100test.localhost:${h.port}/embed-csdn${h.search}" width="400" height="520"></iframe></div>`
+    ),
+  "/embed-csdn": (h) => {
+    const useDiv = h.search.includes("btn=div");
+    const captcha = h.search.includes("captcha=1");
+    return page(
+      "csdn-embed",
+      `<div class="login-box"><div class="tabs"><span class="tabs-active">密码登录</span><span>验证码登录</span><span>APP登录</span></div>
+<div class="login-form">
+  <div class="login-form-item"><div class="base-input"><input id="cu" class="base-input-text" autocomplete="username" placeholder="手机号/邮箱/用户名" type="text"></div></div>
+  <div class="login-form-item"><div class="base-input"><input id="cp" class="base-input-text" autocomplete="current-password" placeholder="密码" type="password"><span class="base-input-icon-password">👁</span></div></div>
+  <div class="login-form-item-tips"><a href="/forget" class="login-form-link">忘记密码</a></div>
+  <div class="login-form-item">${useDiv ? '<div id="cgo" class="base-button disabled" style="cursor:pointer;background:#f60;color:#fff;text-align:center;padding:8px"><span>登录</span></div>' : '<button id="cgo" class="base-button" disabled="disabled" type="button">登录</button>'}</div>
+  <div id="result"></div>
+  <!-- inactive things that must NOT block submit -->
+  <div class="captcha-box" style="display:none"><div class="nc-container" id="nc_1_wrapper"><input class="captcha-code" placeholder="验证码"></div></div>
+  <div class="slider-verify" style="visibility:hidden;width:300px;height:40px">滑块验证 <span class="slider-btn" style="display:inline-block;width:40px;height:40px">&gt;</span></div>
+  <div class="geetest_holder" style="position:absolute;left:-9999px;width:300px;height:40px"></div>
+  <div class="aliyun-slider" style="opacity:0;width:300px;height:40px">滑块</div>
+  ${captcha ? '<div class="nc-container slider" id="nc_2_wrapper" style="width:300px;height:40px;background:#ddd">请按住滑块，拖动到最右边</div>' : ""}
+</div></div>
+<script>
+// Vue-style: the button only becomes enabled after the framework has seen "input" events, one tick later.
+var st = { u: "", p: "" };
+var btn = document.getElementById("cgo");
+function sync() {
+  var ok = st.u !== "" && st.p !== "";
+  setTimeout(function () {
+    if (ok) { btn.removeAttribute("disabled"); btn.classList.remove("disabled"); }
+    else { btn.setAttribute("disabled", "disabled"); btn.classList.add("disabled"); }
+  }, 250);
+}
+document.getElementById("cu").addEventListener("input", function (e) { st.u = e.target.value; sync(); });
+document.getElementById("cp").addEventListener("input", function (e) { st.p = e.target.value; sync(); });
+btn.addEventListener("click", async function () {
+  if (btn.hasAttribute("disabled") || btn.classList.contains("disabled")) return;
+  await fetch("/api/login", { method: "POST", body: JSON.stringify({ u: st.u }) });
+  document.getElementById("result").textContent = "登录请求已发出";
+});
+</script>`
+    );
+  },
+  // Real passport.csdn.net login embedded cross-origin (only used by the optional csdn-real scenario).
+  "/csdn-real-embed": () =>
+    page("csdn-embed", `<h3>blog host page</h3><div class="overlay" style="top:20px"><iframe id="login" src="https://passport.csdn.net/login" width="460" height="640"></iframe></div>`),
+  "/done": () => page("done", "<p>submitted</p>"),
+
+  // ----- bastion host (jump.bastion.localhost): password step, then a 2FA step in the same page -----
+  // ?step=2 starts on the 2FA step; ?split=1 uses one box per digit. The 2FA box is type=password (动态口令).
+  "/bastion": (h) => {
+    const q = new URLSearchParams(h.search);
+    const split = q.get("split") === "1";
+    const otpBox = split
+      ? `<div id="digits">${[0, 1, 2, 3, 4, 5].map((k) => `<input class="d" id="d${k}" maxlength="1" inputmode="numeric" style="display:inline-block;width:28px">`).join("")}</div>`
+      : `<label for="otp">MFA 动态口令</label><input type="password" id="otp" name="otp_code" placeholder="请输入 6 位动态口令" autocomplete="off">`;
+    return page(
+      "bastion",
+      `<div id="s1" ${q.get("step") === "2" ? 'style="display:none"' : ""}>
+  <h3>堡垒机登录</h3>
+  <input id="u" placeholder="用户名" autocomplete="username">
+  <input id="p" type="password" placeholder="密码">
+  <button id="login" type="button">登录</button>
+</div>
+<div id="s2" ${q.get("step") === "2" ? "" : 'style="display:none"'}>
+  <h3>两步验证（MFA）</h3><p>请打开身份验证器 App，输入其中的 6 位验证码</p>
+  ${otpBox}
+  <button id="resend" type="button">重新发送</button>
+  <button id="ok" type="button">确认</button>
+</div>
+<div id="result"></div>
+<script>
+document.getElementById("login").onclick = function () {
+  if (!document.getElementById("u").value || !document.getElementById("p").value) return;
+  document.getElementById("s1").style.display = "none";
+  document.getElementById("s2").style.display = "";
+};
+document.getElementById("resend").onclick = function () { document.getElementById("result").textContent = "WRONG: resend"; };
+document.getElementById("ok").onclick = function () {
+  var code = ${split ? '[...document.querySelectorAll(".d")].map(function (d) { return d.value; }).join("")' : 'document.getElementById("otp").value'};
+  document.getElementById("result").textContent = "MFA:" + code;
+};
+</script>`,
+    );
+  },
+
+  // ----- passport host (cross-origin iframe) -----
+  "/embed-login": () => page("embed", PASSPORT_LOGIN),
+
+  // ----- third-party frame, must never receive creds -----
+  "/frame-form": () => page("evil", `<h4>third party</h4>${LOGIN_FORM}`),
+
+  "/vendor/react.js": null, // filled below
+};
+
+const server = http.createServer((req, res) => {
+  const host = (req.headers.host || "").replace(/:\d+$/, "");
+  const url = new URL(req.url, `http://${req.headers.host}`);
+  if (url.pathname === "/vendor/react.js") {
+    res.writeHead(200, { "content-type": "application/javascript" });
+    return res.end(reactBundle());
+  }
+  if (url.pathname === "/api/login") {
+    res.writeHead(200, { "content-type": "application/json" });
+    return res.end('{"ok":true}');
+  }
+  const h = { port: PORT, host, search: url.search };
+  const fn = routes[url.pathname];
+  if (!fn) {
+    res.writeHead(404);
+    return res.end("not found");
+  }
+  res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+  res.end(fn(h));
+});
+server.listen(PORT, "127.0.0.1", () => console.log("fixtures on", PORT));

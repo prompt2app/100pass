@@ -1,7 +1,7 @@
 // Popup: status, logins for the current site (fill / copy), search, password generator.
 // Copying is done by the desktop app, so secrets never pass through the popup.
 
-type Item = { id: string; title: string; username: string; url?: string | null };
+type Item = { id: string; title: string; username: string; url?: string | null; has_totp?: boolean };
 type Reply = { ok: boolean; error?: string; [k: string]: any };
 
 const app = document.getElementById("app")!;
@@ -24,29 +24,39 @@ function toast(text: string) {
 function itemRow(it: Item, canFill: boolean) {
   const actions: HTMLElement[] = [];
   if (canFill) {
-    actions.push(
-      h("button", {
-        className: "p",
-        textContent: "填充",
-        onclick: async () => {
-          const r = await send({ type: "fill-tab", id: it.id });
-          if (r.ok) window.close();
-          else toast("填充失败");
-        },
-      }),
-    );
+    // 登录 = fill and submit in the frame that owns the form; 只填充 = fill only, so the user can check first.
+    // 验证码 = fill only the 2FA code (the 2FA step of a bastion host / two-step login).
+    const buttons = [["只填充", false, "", "login"], ["登录", true, "p", "login"]] as [string, boolean, string, string][];
+    if (it.has_totp) buttons.unshift(["验证码", false, "", "totp"]);
+    for (const [label, submit, cls, mode] of buttons) {
+      actions.push(
+        h("button", {
+          className: cls,
+          textContent: label,
+          title: mode === "totp" ? "填入两步验证码" : "",
+          onclick: async () => {
+            const r = await send({ type: "fill-tab", id: it.id, submit, mode });
+            if (r.ok) window.close();
+            else toast(`${label}失败`);
+          },
+        }),
+      );
+    }
   }
-  for (const [field, label] of [["username", "用户名"], ["password", "密码"]] as const) {
-    actions.push(
-      h("button", {
-        textContent: label,
-        title: `复制${label}`,
-        onclick: async () => {
-          const r = await send({ type: "copy", id: it.id, field });
-          toast(r.ok ? `已复制${label}，30 秒后清除` : "复制失败");
-        },
-      }),
-    );
+  // Search results can't be filled into the page: offer copy there only (the desktop app does the copying).
+  if (!canFill) {
+    for (const [field, label] of [["username", "用户名"], ["password", "密码"]] as const) {
+      actions.push(
+        h("button", {
+          textContent: label,
+          title: `复制${label}`,
+          onclick: async () => {
+            const r = await send({ type: "copy", id: it.id, field });
+            toast(r.ok ? `已复制${label}，30 秒后清除` : "复制失败");
+          },
+        }),
+      );
+    }
   }
   return h(
     "div",

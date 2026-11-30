@@ -2,8 +2,21 @@
 // desktop app (through the native-messaging host). Content scripts never choose
 // which URL they are on: we always use the URL Chrome reports for the sender frame.
 
+import { siteOf as registrableSite } from "../utils/site";
+
 const HOST = "com.pass100.native";
 const PENDING_TTL_MS = 2 * 60 * 1000;
+// After the user closes the card, don't offer it again on the same site for this long.
+const CARD_COOLDOWN_MS = 10 * 60 * 1000;
+// Minimum gap between desktop lookups for the same frame (the page can re-report on every DOM change).
+const LOOKUP_GAP_MS = 3000;
+// The account last filled in a tab goes first on that tab's 2FA step (password page -> 验证码 page).
+const LAST_FILL_TTL_MS = 5 * 60 * 1000;
+const lastFillKey = (tabId: number) => `lastfill:${tabId}`;
+
+type FillMode = "login" | "totp";
+const modeOf = (m: unknown): FillMode => (m === "totp" ? "totp" : "login");
+const lastLookup = new Map<string, number>();
 
 type Reply = { ok: boolean; error?: string; [k: string]: unknown };
 
@@ -70,6 +83,8 @@ async function getPending(tabId: number): Promise<Pending | null> {
   return p;
 }
 
+const dismissKey = (tabId: number, site: string) => `dismissed:${tabId}:${site}`;
+
 const siteOf = (url: string) => {
   try {
     return new URL(url).hostname.replace(/^www\./, "");
@@ -82,6 +97,66 @@ async function activeTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   return tab;
 }
+
+/**
+ * Ask the desktop app which logins match one frame, and offer the card in the top frame when there are any.
+ * Only ids/titles/usernames are forwarded to the page; secrets are never sent here.
+ */
+async function offerCard(tabId: number, frameUrl: string, topUrl: string, otp: boolean): Promise<Reply> {
+  // The 2FA step often follows the password step within a second: it gets its own throttle slot.
+  const key = `${tabId}|${frameUrl}|${otp ? "otp" : ""}`;
+  const now = Date.now();
+  if (now - (lastLookup.get(key) ?? 0) < LOOKUP_GAP_MS) return { ok: true, throttled: true };
+  lastLookup.set(key, now);
+
+  const site = registrableSite(topUrl);
+  const dk = dismissKey(tabId, site);
+  const dismissedAt = ((await chrome.storage.session.get(dk))[dk] as number | undefined) ?? 0;
+  if (now - dismissedAt < CARD_COOLDOWN_MS) return { ok: true, dismissed: true };
+
+  const r = await native({ cmd: "find", url: frameUrl }, 5000);
+  // Desktop app not running / not connected: stay silent on the page.
+  if (!r.ok && r.error !== "locked") return { ok: false, error: r.error };
+  let items = r.ok
+    ? ((r.items as { id: string; title: string; username: string; has_totp?: boolean }[]) ?? [])
+        .slice(0, 8)
+        .map((i) => ({ id: i.id, title: i.title, username: i.username, has_totp: !!i.has_totp }))
+    : [];
+  if (otp) {
+    // 2FA step: only accounts that have a 2FA secret, and the one just used to log in first.
+    items = items.filter((i) => i.has_totp);
+    const lk = lastFillKey(tabId);
+    const last = (await chrome.storage.session.get(lk))[lk] as { id: string; at: number } | undefined;
+    if (last && now - last.at < LAST_FILL_TTL_MS) items.sort((a, b) => Number(b.id === last.id) - Number(a.id === last.id));
+  }
+  if (r.ok && items.length === 0) return { ok: true, items: 0 };
+  await chrome.tabs.sendMessage(tabId, { type: "show-card", locked: !r.ok, items, otp }, { frameId: 0 }).catch(() => {});
+  return { ok: true, items: items.length };
+}
+
+/**
+ * Fill one item into every frame of the tab that has a login form. The probe is broadcast; each
+ * frame that has a login form answers with "fill-here", and the desktop app decides per frame URL.
+ */
+async function fillProbe(tabId: number, id: string, submit: boolean, mode: FillMode): Promise<Reply> {
+  const probe = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  await chrome.tabs.sendMessage(tabId, { type: "fill-probe", id, submit, probe, mode }).catch(() => {});
+  return { ok: true };
+}
+
+// One submit per probe: if several frames of the page match the item, only the first one that fills submits.
+const submitClaimed = new Set<string>();
+function claimSubmit(probe: string): boolean {
+  if (!probe || submitClaimed.has(probe)) return false;
+  submitClaimed.add(probe);
+  setTimeout(() => submitClaimed.delete(probe), 15000);
+  return true;
+}
+
+// Frames with a password field win over username-only frames (stray search / comment boxes on the host page):
+// a username-only frame fills only if no password frame has answered the same probe.
+const pwFrameSeen = new Set<string>();
+const sleepMs = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
 
 async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<unknown> {
   const fromContent = sender.tab != null && sender.id === chrome.runtime.id && sender.url != null;
@@ -128,6 +203,47 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
       if (!p) return { ok: false, error: "expired" };
       return native({ cmd: "save", url: p.url, title: p.title, username: p.username, password: p.password });
     }
+    // A frame reports that its set of login fields changed (page load, SPA modal, two-step field).
+    case "login-seen": {
+      if (!fromContent || sender.tab?.id == null) return { ok: false };
+      return offerCard(sender.tab.id, frameUrl, sender.tab.url ?? frameUrl, !!msg.otp);
+    }
+    // The card (top frame) asks to fill an item into the frames that have a login form.
+    case "card-fill": {
+      if (!fromContent || sender.frameId !== 0 || sender.tab?.id == null) return { ok: false };
+      return fillProbe(sender.tab.id, String(msg.id ?? ""), !!msg.submit, modeOf(msg.mode));
+    }
+    case "card-dismiss": {
+      if (!fromContent || sender.frameId !== 0 || sender.tab?.id == null) return { ok: false };
+      const k = dismissKey(sender.tab.id, registrableSite(sender.tab.url ?? frameUrl));
+      await chrome.storage.session.set({ [k]: Date.now() });
+      return { ok: true };
+    }
+    // A frame with a login form answered a fill-probe: fill it only if the desktop app matches its URL.
+    case "fill-here": {
+      if (!fromContent || sender.tab?.id == null) return { ok: false };
+      const probe = String(msg.probe ?? "");
+      if (msg.pw) {
+        pwFrameSeen.add(probe);
+        setTimeout(() => pwFrameSeen.delete(probe), 15000);
+      } else {
+        await sleepMs(800);
+        if (pwFrameSeen.has(probe)) return { ok: false, error: "password_frame_preferred" };
+      }
+      const r = await native({ cmd: "fill", id: String(msg.id ?? ""), url: frameUrl });
+      if (r.ok) {
+        const submit = !!msg.submit && claimSubmit(String(msg.probe ?? ""));
+        await chrome.storage.session.set({ [lastFillKey(sender.tab.id)]: { id: String(msg.id ?? ""), at: Date.now() } });
+        await chrome.tabs.sendMessage(sender.tab.id, { type: "do-fill", creds: r, submit, mode: modeOf(msg.mode) }, { frameId: sender.frameId }).catch(() => {});
+      }
+      return { ok: !!r.ok, error: r.error };
+    }
+    // A frame wants to tell the user something (e.g. "finish the captcha"): show it in the top frame.
+    case "hint": {
+      if (!fromContent || sender.tab?.id == null) return { ok: false };
+      await chrome.tabs.sendMessage(sender.tab.id, { type: "show-hint", text: String(msg.text ?? "").slice(0, 60) }, { frameId: 0 }).catch(() => {});
+      return { ok: true };
+    }
     case "save-dismiss":
       if (sender.tab?.id != null) await chrome.storage.session.remove(pendingKey(sender.tab.id));
       return { ok: true };
@@ -149,13 +265,11 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
       return native({ cmd: "find", url: tab.url });
     }
     case "fill-tab": {
-      // Popup click = explicit user action; fill the top frame of the active tab.
+      // Popup click = explicit user action. Probe every frame of the active tab, not only the top one:
+      // login forms are often inside an iframe (e.g. a passport login modal).
       const tab = await activeTab();
-      if (!tab?.id || !tab.url) return { ok: false };
-      const r = await native({ cmd: "fill", id: String(msg.id), url: tab.url });
-      if (!r.ok) return r;
-      await chrome.tabs.sendMessage(tab.id, { type: "do-fill", creds: r }, { frameId: 0 });
-      return { ok: true };
+      if (!tab?.id) return { ok: false };
+      return fillProbe(tab.id, String(msg.id), !!msg.submit, modeOf(msg.mode));
     }
   }
   return { ok: false, error: "unknown" };
@@ -166,5 +280,5 @@ export default defineBackground(() => {
     handle(msg, sender).then(sendResponse);
     return true;
   });
-  chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove(pendingKey(tabId)));
+  chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove([pendingKey(tabId), lastFillKey(tabId)]));
 });
