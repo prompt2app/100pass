@@ -47,7 +47,8 @@
     "copyright": "© 2026 100pass",
     "category": "Productivity",
     "macOS": {
-      "minimumSystemVersion": "11.0"
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-"
     },
     "windows": {
       "nsis": {
