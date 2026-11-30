@@ -1,0 +1,169 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export type ItemKind = "login" | "note" | "card" | "identity";
+
+export interface Field {
+  name: string;
+  value: string;
+  secret: boolean;
+}
+
+export interface ItemData {
+  kind: ItemKind;
+  title: string;
+  username: string;
+  password: string;
+  urls: string[];
+  totp: string;
+  notes: string;
+  fields: Field[];
+  tags: string[];
+  favorite: boolean;
+}
+
+export interface Item {
+  id: string;
+  created_at: number;
+  updated_at: number;
+  trashed_at: number | null;
+  password_changed_at: number | null;
+  data: ItemData;
+}
+
+export interface ItemSummary {
+  id: string;
+  kind: ItemKind;
+  title: string;
+  subtitle: string;
+  url: string | null;
+  favorite: boolean;
+  tags: string[];
+  has_totp: boolean;
+  updated_at: number;
+  trashed_at: number | null;
+}
+
+export interface Status {
+  initialized: boolean;
+  unlocked: boolean;
+  email: string;
+  account_id: string;
+  has_account_key: boolean;
+  auto_lock_minutes: number;
+}
+
+export interface ListFilter {
+  query?: string;
+  kind?: ItemKind | null;
+  tag?: string | null;
+  favorites?: boolean;
+  trash?: boolean;
+}
+
+export interface PasswordOptions {
+  length: number;
+  lowercase: boolean;
+  uppercase: boolean;
+  digits: boolean;
+  symbols: boolean;
+  avoid_ambiguous: boolean;
+}
+
+export interface TotpCode {
+  code: string;
+  remaining: number;
+  period: number;
+}
+
+export type Issue = "weak" | "reused" | "insecure_url";
+export interface AuditReport {
+  weak: number;
+  reused: number;
+  insecure_url: number;
+  entries: { id: string; title: string; issues: Issue[] }[];
+}
+
+export const api = {
+  status: () => invoke<Status>("status"),
+  createAccount: (email: string, password: string) => invoke<string>("create_account", { email, password }),
+  unlock: (password: string, accountKey?: string) => invoke<void>("unlock", { password, accountKey: accountKey || null }),
+  lock: () => invoke<void>("lock"),
+  setAutoLock: (minutes: number) => invoke<void>("set_auto_lock", { minutes }),
+  list: (filter: ListFilter) => invoke<ItemSummary[]>("list_items", { filter }),
+  get: (id: string) => invoke<Item>("get_item", { id }),
+  create: (data: ItemData) => invoke<Item>("create_item", { data }),
+  update: (id: string, data: ItemData) => invoke<Item>("update_item", { id, data }),
+  trash: (id: string) => invoke<void>("trash_item", { id }),
+  restore: (id: string) => invoke<void>("restore_item", { id }),
+  purge: (id: string) => invoke<void>("purge_item", { id }),
+  emptyTrash: () => invoke<number>("empty_trash"),
+  history: (id: string) => invoke<Item[]>("item_history", { id }),
+  tags: () => invoke<[string, number][]>("list_tags"),
+  totp: (id: string) => invoke<TotpCode>("item_totp", { id }),
+  generatePassword: (options: PasswordOptions) => invoke<string>("generate_password", { options }),
+  generatePassphrase: (words: number, separator: string) => invoke<string>("generate_passphrase", { words, separator }),
+  strength: (password: string) => invoke<[number, boolean]>("password_strength", { password }),
+  audit: () => invoke<AuditReport>("run_audit"),
+  copyField: (id: string, field: string) => invoke<void>("copy_field", { id, field }),
+  copyText: (text: string) => invoke<void>("copy_text", { text }),
+  importFile: (path: string) => invoke<{ imported: number }>("import_file", { path }),
+  exportBackup: (path: string, password: string) => invoke<number>("export_backup", { path, password }),
+  restoreBackup: (path: string, password: string) => invoke<{ imported: number }>("restore_backup", { path, password }),
+  changeMasterPassword: (old: string, next: string) => invoke<void>("change_master_password", { old, new: next }),
+  revealAccountKey: (password: string) => invoke<string>("reveal_account_key", { password }),
+  saveTextFile: (path: string, text: string) => invoke<void>("save_text_file", { path, text }),
+  installBrowserIntegration: () => invoke<string[]>("install_browser_integration"),
+};
+
+export const emptyItem = (kind: ItemKind = "login"): ItemData => ({
+  kind,
+  title: "",
+  username: "",
+  password: "",
+  urls: [],
+  totp: "",
+  notes: "",
+  fields:
+    kind === "card"
+      ? [
+          { name: "cardholder", value: "", secret: false },
+          { name: "number", value: "", secret: true },
+          { name: "expiry", value: "", secret: false },
+          { name: "cvv", value: "", secret: true },
+          { name: "pin", value: "", secret: true },
+        ]
+      : kind === "identity"
+        ? [
+            { name: "full_name", value: "", secret: false },
+            { name: "id_number", value: "", secret: true },
+            { name: "phone", value: "", secret: false },
+            { name: "email", value: "", secret: false },
+            { name: "address", value: "", secret: false },
+          ]
+        : [],
+  tags: [],
+  favorite: false,
+});
+
+export const kindLabel: Record<ItemKind, string> = {
+  login: "登录",
+  note: "安全笔记",
+  card: "银行卡",
+  identity: "身份信息",
+};
+
+export const fieldLabel: Record<string, string> = {
+  cardholder: "持卡人",
+  number: "卡号",
+  expiry: "有效期",
+  cvv: "安全码",
+  pin: "取款密码",
+  exp_month: "到期月",
+  exp_year: "到期年",
+  brand: "卡组织",
+  full_name: "姓名",
+  id_number: "身份证号",
+  phone: "手机号",
+  email: "邮箱",
+  address: "地址",
+};

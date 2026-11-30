@@ -1,0 +1,12 @@
+target/
+node_modules/
+dist/
+.tauri-dev.log
+apps/desktop/src-tauri/gen/
+.DS_Store
+apps/desktop/src-tauri/binaries/
+apps/extension/.output/
+apps/extension/.wxt/
+apps/extension/.keys/*.pem
+release/
+docs/

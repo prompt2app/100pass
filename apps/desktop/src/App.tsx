@@ -1,0 +1,1264 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import {
+  api,
+  AuditReport,
+  emptyItem,
+  Field,
+  fieldLabel,
+  Issue,
+  Item,
+  ItemData,
+  ItemKind,
+  ItemSummary,
+  kindLabel,
+  ListFilter,
+  PasswordOptions,
+  Status,
+  TotpCode,
+} from "./api";
+
+// ---------- small helpers ----------
+
+const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
+const fmtTime = (ms: number) => new Date(ms).toLocaleString("zh-CN", { hour12: false });
+
+function useToast() {
+  const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
+  const timer = useRef<number>(undefined);
+  const show = useCallback((text: string, error = false) => {
+    setToast({ text, error });
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setToast(null), error ? 4000 : 1800);
+  }, []);
+  const node = toast ? <div className={`toast ${toast.error ? "error" : ""}`}>{toast.text}</div> : null;
+  return { show, node };
+}
+
+type Toast = (text: string, error?: boolean) => void;
+
+function emergencyKitText(accountKey: string, email: string) {
+  return [
+    "百密 100pass 应急包",
+    "================",
+    "",
+    "换电脑、重装系统时，需要下面两样东西才能登录：",
+    "",
+    `1. 账户密钥：${accountKey}`,
+    "2. 主密码：________________________（请手写，不要存在电脑里）",
+    "",
+    `邮箱：${email || "（未填写）"}`,
+    `生成时间：${fmtTime(Date.now())}`,
+    "",
+    "请打印出来放在安全的地方，打印后删除这个文件。",
+    "主密码和账户密钥都丢了，数据就无法找回，任何人都帮不了你。",
+  ].join("\n");
+}
+
+// ---------- root ----------
+
+export default function App() {
+  const [status, setStatus] = useState<Status | null>(null);
+  const [newKey, setNewKey] = useState<string | null>(null);
+  const toast = useToast();
+
+  const refresh = useCallback(() => api.status().then(setStatus), []);
+  useEffect(() => {
+    refresh();
+    const un = listen("vault-locked", () => {
+      refresh();
+      toast.show("闲置太久，已自动锁定");
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, [refresh, toast.show]);
+
+  if (!status) return null;
+  let screen;
+  if (newKey) {
+    screen = <AccountKeyScreen accountKey={newKey} email={status.email} toast={toast.show} onDone={() => setNewKey(null)} />;
+  } else if (!status.initialized) {
+    screen = (
+      <SetupScreen
+        onCreated={(k) => {
+          setNewKey(k);
+          refresh();
+        }}
+      />
+    );
+  } else if (!status.unlocked) {
+    screen = <UnlockScreen status={status} onUnlocked={refresh} />;
+  } else {
+    screen = <MainScreen status={status} toast={toast.show} onLocked={refresh} />;
+  }
+  return (
+    <>
+      {screen}
+      {toast.node}
+    </>
+  );
+}
+
+// ---------- setup / unlock ----------
+
+function StrengthBar({ password }: { password: string }) {
+  const [bits, setBits] = useState(0);
+  useEffect(() => {
+    api.strength(password).then(([b]) => setBits(b));
+  }, [password]);
+  const level = bits < 40 ? 0 : bits < 60 ? 1 : bits < 80 ? 2 : 3;
+  const labels = ["弱", "一般", "强", "很强"];
+  if (!password) return null;
+  return (
+    <div className="strength">
+      <div className={`bar l${level}`} style={{ width: `${Math.min(100, bits)}%` }} />
+      <span>{labels[level]}</span>
+    </div>
+  );
+}
+
+function SetupScreen({ onCreated }: { onCreated: (accountKey: string) => void }) {
+  const [email, setEmail] = useState("");
+  const [pw, setPw] = useState("");
+  const [pw2, setPw2] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (pw !== pw2) return setError("两次输入的主密码不一样");
+    if (pw.length < 8) return setError("主密码至少 8 个字符");
+    setBusy(true);
+    setError("");
+    try {
+      onCreated(await api.createAccount(email, pw));
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="center">
+      <form className="card auth" onSubmit={submit}>
+        <h1>创建百密账户</h1>
+        <p className="muted">
+          主密码是唯一要记住的密码。它不会上传，也没人能帮你找回，请选一个长一点、只有你知道的句子。
+        </p>
+        <label>
+          邮箱（可选，以后同步用）
+          <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" />
+        </label>
+        <label>
+          主密码
+          <input value={pw} onChange={(e) => setPw(e.target.value)} type="password" autoFocus />
+        </label>
+        <StrengthBar password={pw} />
+        <label>
+          再输一次
+          <input value={pw2} onChange={(e) => setPw2(e.target.value)} type="password" />
+        </label>
+        {error && <div className="error-text">{error}</div>}
+        <button className="primary" disabled={busy}>
+          {busy ? "正在生成密钥…" : "创建"}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function AccountKeyScreen({
+  accountKey,
+  email,
+  toast,
+  onDone,
+}: {
+  accountKey: string;
+  email: string;
+  toast: Toast;
+  onDone: () => void;
+}) {
+  const [saved, setSaved] = useState(false);
+  const saveKit = async () => {
+    const path = await save({ defaultPath: "百密-应急包.txt" });
+    if (!path) return;
+    await api.saveTextFile(path, emergencyKitText(accountKey, email));
+    toast("已保存，打印后请删除电子版");
+  };
+  return (
+    <div className="center">
+      <div className="card auth">
+        <h1>保存你的账户密钥</h1>
+        <p className="muted">
+          账户密钥和主密码一起保护你的数据。本机已经记住它；换电脑或重装系统时需要输入。请现在保存应急包并打印出来。
+        </p>
+        <div className="account-key">{accountKey}</div>
+        <div className="row">
+          <button onClick={saveKit}>保存应急包</button>
+          <button
+            onClick={() => {
+              api.copyText(accountKey);
+              toast("已复制，30 秒后自动清除");
+            }}
+          >
+            复制
+          </button>
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
+          我已经把账户密钥保存在安全的地方
+        </label>
+        <button className="primary" disabled={!saved} onClick={onDone}>
+          开始使用
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function UnlockScreen({ status, onUnlocked }: { status: Status; onUnlocked: () => void }) {
+  const [pw, setPw] = useState("");
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await api.unlock(pw, status.has_account_key ? undefined : key);
+      onUnlocked();
+    } catch (err) {
+      setError(errText(err));
+      setPw("");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="center">
+      <form className="card auth" onSubmit={submit}>
+        <div className="lock-icon">🔒</div>
+        <h1>百密已锁定</h1>
+        {status.email && <p className="muted">{status.email}</p>}
+        {!status.has_account_key && (
+          <label>
+            账户密钥（在应急包上）
+            <input value={key} onChange={(e) => setKey(e.target.value)} placeholder="K1XX-XXXX-…" />
+          </label>
+        )}
+        <label>
+          主密码
+          <input value={pw} onChange={(e) => setPw(e.target.value)} type="password" autoFocus />
+        </label>
+        {error && <div className="error-text">{error}</div>}
+        <button className="primary" disabled={busy || !pw}>
+          {busy ? "正在解锁…" : "解锁"}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+// ---------- main ----------
+
+type View =
+  | { type: "list"; filter: ListFilter; label: string }
+  | { type: "audit" }
+  | { type: "settings" };
+
+const KINDS: ItemKind[] = ["login", "note", "card", "identity"];
+
+function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast; onLocked: () => void }) {
+  const [view, setView] = useState<View>({ type: "list", filter: {}, label: "全部条目" });
+  const [query, setQuery] = useState("");
+  const [items, setItems] = useState<ItemSummary[]>([]);
+  const [tags, setTags] = useState<[string, number][]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ id: string | null; data: ItemData } | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  const filter = view.type === "list" ? view.filter : null;
+  const reload = useCallback(async () => {
+    try {
+      setTags(await api.tags());
+      if (filter) setItems(await api.list({ ...filter, query }));
+    } catch (e) {
+      if (errText(e).includes("锁定")) onLocked();
+    }
+  }, [filter, query, onLocked]);
+
+  useEffect(() => {
+    reload();
+  }, [reload]);
+
+  const lock = useCallback(async () => {
+    await api.lock();
+    onLocked();
+  }, [onLocked]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        lock();
+      } else if (mod && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        searchRef.current?.focus();
+      } else if (mod && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        setEditing({ id: null, data: emptyItem("login") });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lock]);
+
+  const go = (v: View) => {
+    setView(v);
+    setSelected(null);
+    setEditing(null);
+  };
+  const isActive = (label: string) => view.type === "list" && view.label === label;
+
+  return (
+    <div className="layout">
+      <aside className="sidebar">
+        <div className="brand">百密</div>
+        <nav>
+          <button className={isActive("全部条目") ? "active" : ""} onClick={() => go({ type: "list", filter: {}, label: "全部条目" })}>
+            全部条目
+          </button>
+          <button
+            className={isActive("收藏") ? "active" : ""}
+            onClick={() => go({ type: "list", filter: { favorites: true }, label: "收藏" })}
+          >
+            ★ 收藏
+          </button>
+          <div className="nav-title">类型</div>
+          {KINDS.map((k) => (
+            <button
+              key={k}
+              className={isActive(kindLabel[k]) ? "active" : ""}
+              onClick={() => go({ type: "list", filter: { kind: k }, label: kindLabel[k] })}
+            >
+              {kindLabel[k]}
+            </button>
+          ))}
+          {tags.length > 0 && <div className="nav-title">标签</div>}
+          {tags.map(([t, n]) => (
+            <button
+              key={t}
+              className={isActive(`#${t}`) ? "active" : ""}
+              onClick={() => go({ type: "list", filter: { tag: t }, label: `#${t}` })}
+            >
+              # {t} <span className="count">{n}</span>
+            </button>
+          ))}
+          <div className="nav-title">工具</div>
+          <button className={view.type === "audit" ? "active" : ""} onClick={() => go({ type: "audit" })}>
+            密码检查
+          </button>
+          <button
+            className={isActive("回收站") ? "active" : ""}
+            onClick={() => go({ type: "list", filter: { trash: true }, label: "回收站" })}
+          >
+            回收站
+          </button>
+          <button className={view.type === "settings" ? "active" : ""} onClick={() => go({ type: "settings" })}>
+            设置
+          </button>
+        </nav>
+        <button className="lock-btn" onClick={lock} title="锁定（⌘L / Ctrl+L）">
+          🔒 锁定
+        </button>
+      </aside>
+
+      {view.type === "list" && (
+        <>
+          <section className="list">
+            <div className="list-head">
+              <input
+                ref={searchRef}
+                className="search"
+                placeholder={`搜索${view.label}（⌘F）`}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              {!view.filter.trash && (
+                <NewItemButton onPick={(k) => { setSelected(null); setEditing({ id: null, data: emptyItem(k) }); }} />
+              )}
+            </div>
+            {view.filter.trash && items.length > 0 && (
+              <button
+                className="danger small block"
+                onClick={async () => {
+                  if (!window.confirm("永久删除回收站里的全部条目？删除后无法恢复。")) return;
+                  const n = await api.emptyTrash();
+                  toast(`已永久删除 ${n} 个条目`);
+                  setSelected(null);
+                  reload();
+                }}
+              >
+                清空回收站
+              </button>
+            )}
+            <ul>
+              {items.map((i) => (
+                <li
+                  key={i.id}
+                  className={selected === i.id ? "selected" : ""}
+                  onClick={() => {
+                    setEditing(null);
+                    setSelected(i.id);
+                  }}
+                >
+                  <Avatar title={i.title} kind={i.kind} />
+                  <div className="li-text">
+                    <div className="li-title">
+                      {i.title || "（无标题）"} {i.favorite && <span className="star">★</span>}
+                    </div>
+                    <div className="li-sub">{i.subtitle || (i.url ?? "")}</div>
+                  </div>
+                </li>
+              ))}
+              {items.length === 0 && (
+                <li className="empty">{query ? "没有找到" : view.filter.trash ? "回收站是空的" : "还没有条目，点 ＋ 新建，或到「设置」导入"}</li>
+              )}
+            </ul>
+          </section>
+          <section className="detail">
+            {editing ? (
+              <ItemEditor
+                key={editing.id ?? "new"}
+                initial={editing.data}
+                isNew={!editing.id}
+                toast={toast}
+                onCancel={() => setEditing(null)}
+                onSave={async (data) => {
+                  const saved = editing.id ? await api.update(editing.id, data) : await api.create(data);
+                  setEditing(null);
+                  setSelected(saved.id);
+                  toast("已保存");
+                  reload();
+                }}
+              />
+            ) : selected ? (
+              <ItemView
+                key={selected}
+                id={selected}
+                toast={toast}
+                onEdit={(it) => setEditing({ id: it.id, data: structuredClone(it.data) })}
+                onChanged={(stillExists) => {
+                  if (!stillExists) setSelected(null);
+                  reload();
+                }}
+              />
+            ) : (
+              <div className="placeholder">选择一个条目</div>
+            )}
+          </section>
+        </>
+      )}
+      {view.type === "audit" && (
+        <section className="wide">
+          <AuditView
+            onOpen={(id) => {
+              go({ type: "list", filter: {}, label: "全部条目" });
+              setSelected(id);
+            }}
+          />
+        </section>
+      )}
+      {view.type === "settings" && (
+        <section className="wide">
+          <SettingsView status={status} toast={toast} onImported={reload} />
+        </section>
+      )}
+    </div>
+  );
+}
+
+function NewItemButton({ onPick }: { onPick: (k: ItemKind) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="new-btn">
+      <button className="primary icon" onClick={() => setOpen(!open)} title="新建（⌘N）">
+        ＋
+      </button>
+      {open && (
+        <div className="menu" onMouseLeave={() => setOpen(false)}>
+          {KINDS.map((k) => (
+            <button
+              key={k}
+              onClick={() => {
+                setOpen(false);
+                onPick(k);
+              }}
+            >
+              {kindLabel[k]}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Avatar({ title, kind }: { title: string; kind: ItemKind }) {
+  const icon = { login: "", note: "📝", card: "💳", identity: "🪪" }[kind];
+  const letter = icon || (title.trim()[0] ?? "?").toUpperCase();
+  let h = 0;
+  for (const c of title) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return (
+    <div className="avatar" style={{ background: icon ? "var(--bg-3)" : `hsl(${h} 55% 45%)` }}>
+      {letter}
+    </div>
+  );
+}
+
+// ---------- item view ----------
+
+function CopyRow({
+  label,
+  value,
+  secret,
+  onCopy,
+  extra,
+}: {
+  label: string;
+  value: string;
+  secret?: boolean;
+  onCopy: () => void;
+  extra?: React.ReactNode;
+}) {
+  const [shown, setShown] = useState(false);
+  if (!value) return null;
+  return (
+    <div className="field-row">
+      <div className="field-label">{label}</div>
+      <div className={`field-value ${secret && !shown ? "masked" : ""} ${secret ? "mono" : ""}`}>
+        {secret && !shown ? "••••••••••••" : value}
+      </div>
+      <div className="field-actions">
+        {extra}
+        {secret && (
+          <button className="small" onClick={() => setShown(!shown)}>
+            {shown ? "隐藏" : "显示"}
+          </button>
+        )}
+        <button className="small" onClick={onCopy}>
+          复制
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function TotpRow({ id, onCopy }: { id: string; onCopy: () => void }) {
+  const [code, setCode] = useState<TotpCode | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let alive = true;
+    const tick = () =>
+      api
+        .totp(id)
+        .then((c) => alive && setCode(c))
+        .catch((e) => alive && setError(errText(e)));
+    tick();
+    const t = window.setInterval(tick, 1000);
+    return () => {
+      alive = false;
+      window.clearInterval(t);
+    };
+  }, [id]);
+  if (error) return <div className="field-row"><div className="field-label">验证码</div><div className="error-text">{error}</div></div>;
+  if (!code) return null;
+  const pct = (code.remaining / code.period) * 100;
+  return (
+    <div className="field-row">
+      <div className="field-label">验证码</div>
+      <div className="field-value mono totp">
+        {code.code.slice(0, 3)} {code.code.slice(3)}
+        <span className="ring" style={{ background: `conic-gradient(var(--accent) ${pct}%, var(--bg-3) 0)` }} />
+        <span className="muted small-text">{code.remaining}s</span>
+      </div>
+      <div className="field-actions">
+        <button className="small" onClick={onCopy}>
+          复制
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ItemView({
+  id,
+  toast,
+  onEdit,
+  onChanged,
+}: {
+  id: string;
+  toast: Toast;
+  onEdit: (it: Item) => void;
+  onChanged: (stillExists: boolean) => void;
+}) {
+  const [item, setItem] = useState<Item | null>(null);
+  const [history, setHistory] = useState<Item[] | null>(null);
+  const load = useCallback(() => api.get(id).then(setItem).catch(() => onChanged(false)), [id, onChanged]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  if (!item) return null;
+  const d = item.data;
+  const copy = (field: string, what: string) => async () => {
+    try {
+      await api.copyField(id, field);
+      toast(`已复制${what}，30 秒后自动清除`);
+    } catch (e) {
+      toast(errText(e), true);
+    }
+  };
+  const trashed = item.trashed_at != null;
+
+  return (
+    <div className="item-view">
+      <div className="item-head">
+        <Avatar title={d.title} kind={d.kind} />
+        <div>
+          <h2>{d.title || "（无标题）"}</h2>
+          <div className="muted">{kindLabel[d.kind]}</div>
+        </div>
+        <div className="spacer" />
+        {!trashed && (
+          <>
+            <button
+              className="small"
+              title={d.favorite ? "取消收藏" : "收藏"}
+              onClick={async () => {
+                await api.update(id, { ...d, favorite: !d.favorite });
+                load();
+                onChanged(true);
+              }}
+            >
+              {d.favorite ? "★" : "☆"}
+            </button>
+            <button className="small" onClick={() => onEdit(item)}>
+              编辑
+            </button>
+          </>
+        )}
+      </div>
+
+      <div className="fields">
+        <CopyRow label="用户名" value={d.username} onCopy={copy("username", "用户名")} />
+        <CopyRow label="密码" value={d.password} secret onCopy={copy("password", "密码")} />
+        {d.totp && <TotpRow id={id} onCopy={copy("totp", "验证码")} />}
+        {d.urls.map((u, i) => (
+          <CopyRow
+            key={i}
+            label={i === 0 ? "网址" : ""}
+            value={u}
+            onCopy={() => {
+              api.copyText(u);
+              toast("已复制网址");
+            }}
+            extra={
+              <button className="small" onClick={() => openUrl(/^https?:\/\//i.test(u) ? u : `https://${u}`)}>
+                打开
+              </button>
+            }
+          />
+        ))}
+        {d.fields.map((f, i) => (
+          <CopyRow
+            key={i}
+            label={fieldLabel[f.name] ?? f.name}
+            value={f.value}
+            secret={f.secret}
+            onCopy={copy(f.name, fieldLabel[f.name] ?? f.name)}
+          />
+        ))}
+        {d.notes && (
+          <div className="field-row notes">
+            <div className="field-label">备注</div>
+            <div className="field-value pre">{d.notes}</div>
+          </div>
+        )}
+        {d.tags.length > 0 && (
+          <div className="field-row">
+            <div className="field-label">标签</div>
+            <div className="field-value">
+              {d.tags.map((t) => (
+                <span className="tag" key={t}>
+                  {t}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="meta muted">
+        修改于 {fmtTime(item.updated_at)} · 创建于 {fmtTime(item.created_at)}
+        {item.password_changed_at && <> · 密码修改于 {fmtTime(item.password_changed_at)}</>}
+      </div>
+
+      <div className="row actions">
+        {trashed ? (
+          <>
+            <button
+              onClick={async () => {
+                await api.restore(id);
+                toast("已恢复");
+                onChanged(false);
+              }}
+            >
+              恢复
+            </button>
+            <button
+              className="danger"
+              onClick={async () => {
+                if (!window.confirm("永久删除这个条目？删除后无法恢复。")) return;
+                await api.purge(id);
+                toast("已永久删除");
+                onChanged(false);
+              }}
+            >
+              永久删除
+            </button>
+          </>
+        ) : (
+          <>
+            <button onClick={async () => setHistory(history ? null : await api.history(id))}>
+              {history ? "收起历史" : "修改历史"}
+            </button>
+            <button
+              className="danger"
+              onClick={async () => {
+                await api.trash(id);
+                toast("已移到回收站，30 天内可恢复");
+                onChanged(false);
+              }}
+            >
+              删除
+            </button>
+          </>
+        )}
+      </div>
+
+      {history && (
+        <div className="history">
+          {history.length === 0 && <div className="muted">没有历史版本</div>}
+          {history.map((h, i) => (
+            <div className="history-row" key={i}>
+              <span className="muted">{fmtTime(h.updated_at)}</span>
+              <span>{h.data.title}</span>
+              <span className="mono">{h.data.username}</span>
+              <button
+                className="small"
+                onClick={() => {
+                  api.copyText(h.data.password);
+                  toast("已复制旧密码，30 秒后自动清除");
+                }}
+              >
+                复制旧密码
+              </button>
+              <button
+                className="small"
+                onClick={async () => {
+                  await api.update(id, h.data);
+                  toast("已恢复到这个版本");
+                  setHistory(null);
+                  load();
+                  onChanged(true);
+                }}
+              >
+                恢复此版本
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- editor ----------
+
+function Generator({ onUse }: { onUse: (pw: string) => void }) {
+  const [mode, setMode] = useState<"chars" | "words">("chars");
+  const [opts, setOpts] = useState<PasswordOptions>({
+    length: 20,
+    lowercase: true,
+    uppercase: true,
+    digits: true,
+    symbols: true,
+    avoid_ambiguous: true,
+  });
+  const [words, setWords] = useState(4);
+  const [value, setValue] = useState("");
+  const regen = useCallback(async () => {
+    try {
+      setValue(mode === "chars" ? await api.generatePassword(opts) : await api.generatePassphrase(words, "-"));
+    } catch (e) {
+      setValue("");
+    }
+  }, [mode, opts, words]);
+  useEffect(() => {
+    regen();
+  }, [regen]);
+  const toggle = (k: keyof PasswordOptions) => setOpts({ ...opts, [k]: !opts[k] });
+  return (
+    <div className="generator">
+      <div className="gen-value mono">{value}</div>
+      <div className="row">
+        <label className="check">
+          <input type="radio" checked={mode === "chars"} onChange={() => setMode("chars")} /> 随机字符
+        </label>
+        <label className="check">
+          <input type="radio" checked={mode === "words"} onChange={() => setMode("words")} /> 单词组合
+        </label>
+      </div>
+      {mode === "chars" ? (
+        <>
+          <label className="slider">
+            长度 {opts.length}
+            <input type="range" min={8} max={64} value={opts.length} onChange={(e) => setOpts({ ...opts, length: +e.target.value })} />
+          </label>
+          <div className="row wrap">
+            {(
+              [
+                ["uppercase", "大写"],
+                ["lowercase", "小写"],
+                ["digits", "数字"],
+                ["symbols", "符号"],
+                ["avoid_ambiguous", "排除易混字符"],
+              ] as const
+            ).map(([k, l]) => (
+              <label className="check" key={k}>
+                <input type="checkbox" checked={opts[k]} onChange={() => toggle(k)} /> {l}
+              </label>
+            ))}
+          </div>
+        </>
+      ) : (
+        <label className="slider">
+          单词数 {words}
+          <input type="range" min={3} max={8} value={words} onChange={(e) => setWords(+e.target.value)} />
+        </label>
+      )}
+      <div className="row">
+        <button type="button" onClick={regen}>
+          换一个
+        </button>
+        <button type="button" className="primary" onClick={() => onUse(value)} disabled={!value}>
+          使用这个密码
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ItemEditor({
+  initial,
+  isNew,
+  toast,
+  onCancel,
+  onSave,
+}: {
+  initial: ItemData;
+  isNew: boolean;
+  toast: Toast;
+  onCancel: () => void;
+  onSave: (d: ItemData) => Promise<void>;
+}) {
+  const [d, setD] = useState<ItemData>(() => ({ ...initial, urls: initial.urls.length ? initial.urls : initial.kind === "login" ? [""] : [] }));
+  const [showPw, setShowPw] = useState(isNew);
+  const [gen, setGen] = useState(false);
+  const [tagText, setTagText] = useState(initial.tags.join(", "));
+  const [busy, setBusy] = useState(false);
+  const set = <K extends keyof ItemData>(k: K, v: ItemData[K]) => setD((p) => ({ ...p, [k]: v }));
+  const setField = (i: number, patch: Partial<Field>) =>
+    setD((p) => ({ ...p, fields: p.fields.map((f, j) => (j === i ? { ...f, ...patch } : f)) }));
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!d.title.trim() && !d.urls[0]) return toast("请填写标题", true);
+    setBusy(true);
+    try {
+      await onSave({ ...d, tags: tagText.split(/[,，]/).map((t) => t.trim()).filter(Boolean) });
+    } catch (err) {
+      toast(errText(err), true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="editor" onSubmit={submit}>
+      <h2>{isNew ? `新建${kindLabel[d.kind]}` : "编辑"}</h2>
+      <label>
+        标题
+        <input value={d.title} onChange={(e) => set("title", e.target.value)} autoFocus placeholder={d.kind === "login" ? "例如：GitHub" : ""} />
+      </label>
+      {d.kind === "login" && (
+        <>
+          <label>
+            用户名
+            <input value={d.username} onChange={(e) => set("username", e.target.value)} autoComplete="off" />
+          </label>
+          <label>
+            密码
+            <div className="input-row">
+              <input
+                className="mono"
+                type={showPw ? "text" : "password"}
+                value={d.password}
+                onChange={(e) => set("password", e.target.value)}
+                autoComplete="new-password"
+              />
+              <button type="button" className="small" onClick={() => setShowPw(!showPw)}>
+                {showPw ? "隐藏" : "显示"}
+              </button>
+              <button type="button" className="small" onClick={() => setGen(!gen)}>
+                生成
+              </button>
+            </div>
+          </label>
+          <StrengthBar password={d.password} />
+          {gen && (
+            <Generator
+              onUse={(pw) => {
+                set("password", pw);
+                setShowPw(true);
+                setGen(false);
+              }}
+            />
+          )}
+          {d.urls.map((u, i) => (
+            <label key={i}>
+              {i === 0 ? "网址" : `网址 ${i + 1}`}
+              <div className="input-row">
+                <input
+                  value={u}
+                  onChange={(e) => set("urls", d.urls.map((x, j) => (j === i ? e.target.value : x)))}
+                  placeholder="https://"
+                />
+                {d.urls.length > 1 && (
+                  <button type="button" className="small" onClick={() => set("urls", d.urls.filter((_, j) => j !== i))}>
+                    删除
+                  </button>
+                )}
+              </div>
+            </label>
+          ))}
+          <button type="button" className="link" onClick={() => set("urls", [...d.urls, ""])}>
+            ＋ 添加网址
+          </button>
+          <label>
+            两步验证密钥（可选）
+            <input
+              className="mono"
+              value={d.totp}
+              onChange={(e) => set("totp", e.target.value)}
+              placeholder="base32 密钥或 otpauth:// 链接"
+            />
+          </label>
+        </>
+      )}
+      {d.fields.map((f, i) => (
+        <label key={i}>
+          {fieldLabel[f.name] ?? (
+            <input className="field-name" value={f.name} placeholder="字段名" onChange={(e) => setField(i, { name: e.target.value })} />
+          )}
+          <div className="input-row">
+            <input
+              className={f.secret ? "mono" : ""}
+              type={f.secret && !showPw ? "password" : "text"}
+              value={f.value}
+              onChange={(e) => setField(i, { value: e.target.value })}
+              autoComplete="off"
+            />
+            <label className="check small-text">
+              <input type="checkbox" checked={f.secret} onChange={(e) => setField(i, { secret: e.target.checked })} />
+              隐藏
+            </label>
+            <button type="button" className="small" onClick={() => set("fields", d.fields.filter((_, j) => j !== i))}>
+              删除
+            </button>
+          </div>
+        </label>
+      ))}
+      <button type="button" className="link" onClick={() => set("fields", [...d.fields, { name: "", value: "", secret: false }])}>
+        ＋ 添加字段
+      </button>
+      <label>
+        备注
+        <textarea rows={d.kind === "note" ? 10 : 3} value={d.notes} onChange={(e) => set("notes", e.target.value)} />
+      </label>
+      <label>
+        标签（用逗号分隔）
+        <input value={tagText} onChange={(e) => setTagText(e.target.value)} placeholder="工作, 服务器" />
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={d.favorite} onChange={(e) => set("favorite", e.target.checked)} /> 收藏
+      </label>
+      <div className="row actions">
+        <button type="button" onClick={onCancel}>
+          取消
+        </button>
+        <button className="primary" disabled={busy}>
+          保存
+        </button>
+      </div>
+    </form>
+  );
+}
+
+// ---------- audit ----------
+
+const issueLabel: Record<Issue, string> = { weak: "弱密码", reused: "重复使用", insecure_url: "不安全网址（http）" };
+
+function AuditView({ onOpen }: { onOpen: (id: string) => void }) {
+  const [r, setR] = useState<AuditReport | null>(null);
+  const [only, setOnly] = useState<Issue | null>(null);
+  useEffect(() => {
+    api.audit().then(setR);
+  }, []);
+  const entries = useMemo(() => (r ? r.entries.filter((e) => !only || e.issues.includes(only)) : []), [r, only]);
+  if (!r) return null;
+  return (
+    <div className="audit">
+      <h2>密码检查</h2>
+      <p className="muted">只在本机检查，不会上传任何数据。</p>
+      <div className="tiles">
+        {(["weak", "reused", "insecure_url"] as Issue[]).map((k) => (
+          <button key={k} className={`tile ${only === k ? "active" : ""}`} onClick={() => setOnly(only === k ? null : k)}>
+            <div className={`tile-num ${r[k] ? "bad" : "good"}`}>{r[k]}</div>
+            <div>{issueLabel[k]}</div>
+          </button>
+        ))}
+      </div>
+      {entries.length === 0 ? (
+        <div className="placeholder">没有发现问题 👍</div>
+      ) : (
+        <ul className="audit-list">
+          {entries.map((e) => (
+            <li key={e.id} onClick={() => onOpen(e.id)}>
+              <span>{e.title || "（无标题）"}</span>
+              <span>
+                {e.issues.map((i) => (
+                  <span className={`tag ${i}`} key={i}>
+                    {issueLabel[i]}
+                  </span>
+                ))}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// ---------- settings ----------
+
+function SettingsView({ status, toast, onImported }: { status: Status; toast: Toast; onImported: () => void }) {
+  const [autoLock, setAutoLock] = useState(status.auto_lock_minutes);
+  const [revealPw, setRevealPw] = useState("");
+  const [revealed, setRevealed] = useState("");
+  const [oldPw, setOldPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [newPw2, setNewPw2] = useState("");
+  const [backupPw, setBackupPw] = useState("");
+
+  const run = async (f: () => Promise<void>) => {
+    try {
+      await f();
+    } catch (e) {
+      toast(errText(e), true);
+    }
+  };
+
+  return (
+    <div className="settings">
+      <h2>设置</h2>
+
+      <section>
+        <h3>浏览器插件</h3>
+        <p className="muted">
+          装好百密浏览器插件后，点下面的按钮让 Chrome / Edge 能连上桌面 App。连接只在本机，不走网络；插件只能拿到当前网站对应的密码。
+        </p>
+        <button
+          onClick={() =>
+            run(async () => {
+              const list = await api.installBrowserIntegration();
+              toast(`已连接：${list.join("、")}。请重启浏览器`);
+            })
+          }
+        >
+          连接浏览器
+        </button>
+      </section>
+
+      <section>
+        <h3>导入</h3>
+        <p className="muted">
+          支持 Chrome / Edge 导出的密码 CSV、Bitwarden（JSON 或 CSV）、1Password CSV、KeePassXC CSV、Firefox CSV。导入后请删除导出的文件，它是明文的。
+        </p>
+        <button
+          onClick={() =>
+            run(async () => {
+              const path = await open({ multiple: false, filters: [{ name: "导出文件", extensions: ["csv", "json"] }] });
+              if (typeof path !== "string") return;
+              const r = await api.importFile(path);
+              toast(`已导入 ${r.imported} 个条目`);
+              onImported();
+            })
+          }
+        >
+          选择文件导入
+        </button>
+      </section>
+
+      <section>
+        <h3>备份</h3>
+        <p className="muted">把全部条目导出成一个加密文件，用单独设置的备份密码保护。</p>
+        <div className="input-row">
+          <input type="password" placeholder="备份密码（至少 8 位）" value={backupPw} onChange={(e) => setBackupPw(e.target.value)} />
+          <button
+            disabled={backupPw.length < 8}
+            onClick={() =>
+              run(async () => {
+                const date = new Date().toISOString().slice(0, 10);
+                const path = await save({ defaultPath: `百密-备份-${date}.json` });
+                if (!path) return;
+                const n = await api.exportBackup(path, backupPw);
+                toast(`已备份 ${n} 个条目`);
+              })
+            }
+          >
+            导出加密备份
+          </button>
+          <button
+            disabled={backupPw.length < 8}
+            onClick={() =>
+              run(async () => {
+                const path = await open({ multiple: false, filters: [{ name: "百密备份", extensions: ["json"] }] });
+                if (typeof path !== "string") return;
+                const r = await api.restoreBackup(path, backupPw);
+                toast(`已恢复 ${r.imported} 个条目`);
+                onImported();
+              })
+            }
+          >
+            从备份恢复
+          </button>
+        </div>
+      </section>
+
+      <section>
+        <h3>自动锁定</h3>
+        <div className="input-row">
+          闲置
+          <select
+            value={autoLock}
+            onChange={(e) => {
+              const m = +e.target.value;
+              setAutoLock(m);
+              api.setAutoLock(m);
+            }}
+          >
+            {[1, 5, 10, 15, 30, 60, 120, 240].map((m) => (
+              <option key={m} value={m}>
+                {m} 分钟
+              </option>
+            ))}
+          </select>
+          后锁定
+        </div>
+      </section>
+
+      <section>
+        <h3>账户密钥与应急包</h3>
+        <p className="muted">换电脑时需要账户密钥。输入主密码后可以再次查看。</p>
+        {revealed ? (
+          <>
+            <div className="account-key">{revealed}</div>
+            <div className="row">
+              <button
+                onClick={() =>
+                  run(async () => {
+                    const path = await save({ defaultPath: "百密-应急包.txt" });
+                    if (!path) return;
+                    await api.saveTextFile(path, emergencyKitText(revealed, status.email));
+                    toast("已保存，打印后请删除电子版");
+                  })
+                }
+              >
+                保存应急包
+              </button>
+              <button onClick={() => setRevealed("")}>隐藏</button>
+            </div>
+          </>
+        ) : (
+          <div className="input-row">
+            <input type="password" placeholder="主密码" value={revealPw} onChange={(e) => setRevealPw(e.target.value)} />
+            <button
+              disabled={!revealPw}
+              onClick={() =>
+                run(async () => {
+                  setRevealed(await api.revealAccountKey(revealPw));
+                  setRevealPw("");
+                })
+              }
+            >
+              查看
+            </button>
+          </div>
+        )}
+      </section>
+
+      <section>
+        <h3>修改主密码</h3>
+        <div className="stack">
+          <input type="password" placeholder="当前主密码" value={oldPw} onChange={(e) => setOldPw(e.target.value)} />
+          <input type="password" placeholder="新主密码（至少 8 位）" value={newPw} onChange={(e) => setNewPw(e.target.value)} />
+          <StrengthBar password={newPw} />
+          <input type="password" placeholder="再输一次新主密码" value={newPw2} onChange={(e) => setNewPw2(e.target.value)} />
+          <button
+            disabled={!oldPw || newPw.length < 8 || newPw !== newPw2}
+            onClick={() =>
+              run(async () => {
+                await api.changeMasterPassword(oldPw, newPw);
+                setOldPw("");
+                setNewPw("");
+                setNewPw2("");
+                toast("主密码已修改");
+              })
+            }
+          >
+            修改
+          </button>
+          {newPw2 && newPw !== newPw2 && <div className="error-text">两次输入的新主密码不一样</div>}
+        </div>
+      </section>
+
+      <section>
+        <h3>关于</h3>
+        <p className="muted">
+          百密 100pass 0.1.0 · 账户 {status.account_id}
+          {status.email && ` · ${status.email}`}
+          <br />
+          数据用主密码和账户密钥加密，只存在本机。快捷键：⌘/Ctrl+F 搜索，⌘/Ctrl+N 新建，⌘/Ctrl+L 锁定。
+        </p>
+      </section>
+    </div>
+  );
+}

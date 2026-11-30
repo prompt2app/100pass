@@ -1,0 +1,10 @@
+[package]
+name = "pass100-native-host"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+interprocess = "2.4.10"
+serde_json = "1.0.154"
+vault-core = { version = "0.1.0", path = "../vault-core" }

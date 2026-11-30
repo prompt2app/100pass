@@ -1,0 +1,327 @@
+//! Local bridge for the browser extension.
+//!
+//! The browser starts `pass100-native-host`, which connects here over a local socket
+//! (a user-only Unix socket on macOS, a named pipe on Windows). Rules:
+//! - only our extension IDs are accepted;
+//! - the extension never gets the item list with secrets, only titles/usernames;
+//! - a password is released only for an item whose URL matches the requesting page.
+
+use std::io::{BufRead, BufReader, Write};
+use std::time::Instant;
+
+use interprocess::local_socket::{GenericFilePath, GenericNamespaced, ListenerOptions, prelude::*};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tauri::{AppHandle, Manager};
+use vault_core::generator::{self, PasswordOptions};
+use vault_core::ipc::{IpcName, ipc_name};
+use vault_core::model::{ItemData, ItemKind};
+use vault_core::totp;
+use vault_core::url::{host_of, match_score};
+
+use crate::Shared;
+
+/// Extension IDs allowed to talk to the app. The dev ID comes from the fixed key in
+/// apps/extension/.keys; store IDs are added when the extension is published.
+pub const ALLOWED_EXTENSION_IDS: &[&str] = &["ihaebfmobnipfhaioohlaajnlmbloajm"];
+
+pub fn allowed_origins() -> Vec<String> {
+    ALLOWED_EXTENSION_IDS.iter().map(|id| format!("chrome-extension://{id}/")).collect()
+}
+
+#[derive(Deserialize)]
+struct Request {
+    #[serde(default)]
+    rid: Value,
+    #[serde(default)]
+    origin: String,
+    cmd: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    field: String,
+    #[serde(default)]
+    query: String,
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
+    title: String,
+}
+
+pub fn spawn(app: AppHandle) {
+    std::thread::spawn(move || {
+        if let Err(e) = serve(app) {
+            eprintln!("browser bridge stopped: {e}");
+        }
+    });
+}
+
+fn serve(app: AppHandle) -> std::io::Result<()> {
+    let opts = match ipc_name() {
+        IpcName::Path(p) => {
+            if let Some(dir) = p.parent() {
+                std::fs::create_dir_all(dir)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+                }
+            }
+            let _ = std::fs::remove_file(&p);
+            ListenerOptions::new().name(p.to_fs_name::<GenericFilePath>()?)
+        }
+        IpcName::Pipe(n) => ListenerOptions::new().name(n.to_ns_name::<GenericNamespaced>()?),
+    };
+    let listener = opts.create_sync()?;
+    for conn in listener.incoming().filter_map(Result::ok) {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(conn);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                let reply = match serde_json::from_str::<Request>(&line) {
+                    Ok(req) => {
+                        let rid = req.rid.clone();
+                        let mut v = handle(&app, req).unwrap_or_else(|e| json!({"ok": false, "error": e}));
+                        v["rid"] = rid;
+                        v
+                    }
+                    Err(e) => json!({"ok": false, "error": format!("bad request: {e}")}),
+                };
+                let mut out = reply.to_string();
+                out.push('\n');
+                if reader.get_mut().write_all(out.as_bytes()).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    Ok(())
+}
+
+fn handle(app: &AppHandle, req: Request) -> Result<Value, String> {
+    if !allowed_origins().contains(&req.origin) {
+        return Err("origin_not_allowed".into());
+    }
+    if req.cmd == "show" {
+        show_window(app);
+        return Ok(json!({"ok": true}));
+    }
+    if req.cmd == "generate" {
+        let pw = generator::generate_password(&PasswordOptions::default()).map_err(|e| e.to_string())?;
+        return Ok(json!({"ok": true, "password": pw}));
+    }
+
+    let state = app.state::<Shared>();
+    let mut s = state.lock().unwrap();
+    if req.cmd == "status" {
+        return Ok(json!({"ok": true, "unlocked": s.vault.is_unlocked(), "initialized": s.vault.is_initialized()}));
+    }
+    if !s.vault.is_unlocked() {
+        return Err("locked".into());
+    }
+    s.last_activity = Instant::now();
+    let v = &mut s.vault;
+
+    match req.cmd.as_str() {
+        // Logins for the page, without secrets.
+        "find" => {
+            let items = v.find_for_url(&req.url).map_err(|e| e.to_string())?;
+            let list: Vec<Value> = items
+                .into_iter()
+                .filter(|i| i.kind == ItemKind::Login)
+                .map(|i| json!({"id": i.id, "title": i.title, "username": i.subtitle, "has_totp": i.has_totp}))
+                .collect();
+            Ok(json!({"ok": true, "items": list}))
+        }
+        // Search everything (popup), still without secrets.
+        "search" => {
+            let f = vault_core::ListFilter { query: req.query.clone(), ..Default::default() };
+            let list: Vec<Value> = v
+                .list(&f)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .take(50)
+                .map(|i| json!({"id": i.id, "title": i.title, "username": i.subtitle, "url": i.url, "kind": i.kind}))
+                .collect();
+            Ok(json!({"ok": true, "items": list}))
+        }
+        // Credentials for filling: only when the item matches the page the browser says we're on.
+        "fill" => {
+            let item = v.get(&req.id).map_err(|e| e.to_string())?;
+            if !item.data.urls.iter().any(|u| match_score(u, &req.url).is_some()) {
+                return Err("url_mismatch".into());
+            }
+            let code = if item.data.totp.is_empty() { None } else { totp::code_now(&item.data.totp).ok().map(|c| c.code) };
+            Ok(json!({"ok": true, "username": item.data.username, "password": item.data.password, "totp": code}))
+        }
+        // Copy from the popup: the desktop app writes the clipboard, the secret never reaches the extension.
+        "copy" => {
+            let item = v.get(&req.id).map_err(|e| e.to_string())?;
+            let text = match req.field.as_str() {
+                "username" => item.data.username.clone(),
+                "password" => item.data.password.clone(),
+                "totp" => totp::code_now(&item.data.totp).map_err(|e| e.to_string())?.code,
+                _ => return Err("bad field".into()),
+            };
+            drop(s);
+            crate::copy_with_clear(app.clone(), text)?;
+            Ok(json!({"ok": true}))
+        }
+        // Would saving these credentials create, update, or change nothing?
+        "check_save" => {
+            let existing = find_same_login(v, &req.url, &req.username)?;
+            let action = match existing {
+                None => "create",
+                Some((_, ref pw)) if *pw == req.password => "none",
+                Some(_) => "update",
+            };
+            Ok(json!({"ok": true, "action": action}))
+        }
+        "save" => {
+            if req.password.is_empty() {
+                return Err("empty password".into());
+            }
+            match find_same_login(v, &req.url, &req.username)? {
+                Some((id, pw)) if pw == req.password => Ok(json!({"ok": true, "action": "none", "id": id})),
+                Some((id, _)) => {
+                    let mut data = v.get(&id).map_err(|e| e.to_string())?.data.clone();
+                    data.password = req.password.clone();
+                    v.update_item(&id, data).map_err(|e| e.to_string())?;
+                    Ok(json!({"ok": true, "action": "updated", "id": id}))
+                }
+                None => {
+                    let host = host_of(&req.url).unwrap_or_default();
+                    let origin_url = origin_of(&req.url);
+                    let title = if req.title.trim().is_empty() { host } else { req.title.trim().to_string() };
+                    let item = v
+                        .create_item(ItemData {
+                            kind: ItemKind::Login,
+                            title,
+                            username: req.username.clone(),
+                            password: req.password.clone(),
+                            urls: vec![origin_url],
+                            ..Default::default()
+                        })
+                        .map_err(|e| e.to_string())?;
+                    Ok(json!({"ok": true, "action": "created", "id": item.id}))
+                }
+            }
+        }
+        other => Err(format!("unknown command {other}")),
+    }
+}
+
+/// Same site + same username (case-insensitive) → (id, current password).
+fn find_same_login(v: &vault_core::Vault, url: &str, username: &str) -> Result<Option<(String, String)>, String> {
+    let u = username.trim().to_lowercase();
+    for s in v.find_for_url(url).map_err(|e| e.to_string())? {
+        let item = v.get(&s.id).map_err(|e| e.to_string())?;
+        if item.data.kind == ItemKind::Login && item.data.username.trim().to_lowercase() == u {
+            return Ok(Some((item.id.clone(), item.data.password.clone())));
+        }
+    }
+    Ok(None)
+}
+
+fn origin_of(url: &str) -> String {
+    match url.split_once("://") {
+        Some((scheme, rest)) => format!("{scheme}://{}", rest.split(['/', '?', '#']).next().unwrap_or("")),
+        None => url.to_string(),
+    }
+}
+
+pub fn show_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+// ---------- registering the native host with browsers ----------
+
+fn host_binary() -> Result<std::path::PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = exe.parent().ok_or("no exe dir")?;
+    let name = if cfg!(windows) { "pass100-native-host.exe" } else { "pass100-native-host" };
+    let p = dir.join(name);
+    if p.exists() { Ok(p) } else { Err(format!("找不到浏览器连接程序：{}", p.display())) }
+}
+
+fn manifest_json(host: &std::path::Path) -> String {
+    serde_json::to_string_pretty(&json!({
+        "name": vault_core::ipc::NATIVE_HOST_NAME,
+        "description": "100pass 百密 browser bridge",
+        "path": host,
+        "type": "stdio",
+        "allowed_origins": allowed_origins(),
+    }))
+    .unwrap()
+}
+
+/// Register the native host for Chrome, Edge, Brave and Chromium. Returns the browsers configured.
+pub fn install_native_host() -> Result<Vec<String>, String> {
+    let host = host_binary()?;
+    let manifest = manifest_json(&host);
+    let file = format!("{}.json", vault_core::ipc::NATIVE_HOST_NAME);
+    let mut done = vec![];
+
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("no HOME")?);
+        let base = home.join("Library/Application Support");
+        for (name, dir) in [
+            ("Chrome", "Google/Chrome"),
+            ("Edge", "Microsoft Edge"),
+            ("Brave", "BraveSoftware/Brave-Browser"),
+            ("Chromium", "Chromium"),
+        ] {
+            let browser_dir = base.join(dir);
+            if !browser_dir.exists() {
+                continue;
+            }
+            let d = browser_dir.join("NativeMessagingHosts");
+            std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+            std::fs::write(d.join(&file), &manifest).map_err(|e| e.to_string())?;
+            done.push(name.to_string());
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        let dir = std::path::PathBuf::from(std::env::var_os("APPDATA").ok_or("no APPDATA")?).join(vault_core::ipc::APP_ID);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join(&file);
+        std::fs::write(&path, &manifest).map_err(|e| e.to_string())?;
+        for (name, key) in [
+            ("Chrome", r"Software\Google\Chrome\NativeMessagingHosts"),
+            ("Edge", r"Software\Microsoft\Edge\NativeMessagingHosts"),
+            ("Brave", r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts"),
+        ] {
+            let full = format!(r"HKCU\{key}\{}", vault_core::ipc::NATIVE_HOST_NAME);
+            let ok = std::process::Command::new("reg")
+                .args(["add", &full, "/ve", "/t", "REG_SZ", "/d", &path.to_string_lossy(), "/f"])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if ok {
+                done.push(name.to_string());
+            }
+        }
+    }
+
+    if done.is_empty() {
+        return Err("没有找到 Chrome / Edge 浏览器".into());
+    }
+    Ok(done)
+}
