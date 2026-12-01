@@ -71,6 +71,8 @@ interface Pending {
   username: string;
   password: string;
   action: "create" | "update";
+  /** The vault was locked: saving queues it in the desktop app until the next unlock. */
+  locked?: boolean;
   at: number;
 }
 
@@ -182,6 +184,7 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
           username: String(msg.username ?? ""),
           password: String(msg.password),
           action: r.action as "create" | "update",
+          locked: !!r.locked,
           at: Date.now(),
         };
         await chrome.storage.session.set({ [pendingKey(sender.tab!.id!)]: p });
@@ -194,7 +197,7 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
       if (!fromContent || sender.frameId !== 0) return null;
       const p = await getPending(sender.tab!.id!);
       if (!p || siteOf(p.url) === "" ) return null;
-      return { action: p.action, username: p.username, site: siteOf(p.url) };
+      return { action: p.action, locked: !!p.locked, username: p.username, site: siteOf(p.url) };
     }
     case "save-confirm": {
       if (!fromContent) return { ok: false };

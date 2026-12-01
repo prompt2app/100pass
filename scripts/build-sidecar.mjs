@@ -18,7 +18,7 @@ const cargo = triple.includes("windows-msvc") && !hostTriple.includes("windows")
 execSync(`${cargo} ${args.filter(Boolean).join(" ")}`, { cwd: root, stdio: "inherit" });
 
 const profile = release ? "release" : "debug";
-const built = join(root, "target", triple !== hostTriple ? triple : "", profile, `pass100-native-host${ext}`);
+const built = join(root, "target.noindex", triple !== hostTriple ? triple : "", profile, `pass100-native-host${ext}`);
 const outDir = join(root, "apps/desktop/src-tauri/binaries");
 mkdirSync(outDir, { recursive: true });
 copyFileSync(built, join(outDir, `pass100-native-host-${triple}${ext}`));

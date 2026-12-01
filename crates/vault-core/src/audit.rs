@@ -49,13 +49,13 @@ pub fn strength_bits(pw: &str) -> f64 {
     if pw.chars().any(|c| c.is_ascii_punctuation() || c == ' ') {
         pool += 33.0;
     }
-    if pw.chars().any(|c| !c.is_ascii()) {
+    if !pw.is_ascii() {
         pool += 100.0;
     }
     let unique = pw.chars().collect::<std::collections::HashSet<_>>().len() as f64;
     // Penalise repetition: effective length is between unique count and full length.
     let eff_len = (len + unique) / 2.0;
-    eff_len * (pool as f64).log2()
+    eff_len * f64::log2(pool)
 }
 
 const COMMON: &[&str] = &[

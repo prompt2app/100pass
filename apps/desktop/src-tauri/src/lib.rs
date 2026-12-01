@@ -2,18 +2,25 @@
 //! only receives what it needs to display, through the commands below.
 
 mod bridge;
+mod platform;
+mod settings;
 
+use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use serde::{Deserialize, Serialize};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use vault_core::audit::{self, AuditReport};
 use vault_core::generator::{self, PasswordOptions};
-use vault_core::import;
+use vault_core::import::{self, ImportOptions, ParsedImport, Source};
 use vault_core::totp::{self, TotpCode};
-use vault_core::{AccountKey, Error, Item, ItemData, ItemSummary, KdfParams, ListFilter, Vault};
+use vault_core::{
+    AccountKey, Error, Item, ItemData, ItemKind, ItemSummary, KdfParams, ListFilter, Vault,
+};
 
 const KEYRING_SERVICE: &str = "com.pass100.desktop";
 const CLIPBOARD_CLEAR_SECS: u64 = 30;
@@ -22,7 +29,11 @@ pub(crate) struct AppState {
     vault: Vault,
     account_key: Option<AccountKey>,
     last_activity: Instant,
-    auto_lock_minutes: u64,
+    settings: settings::Settings,
+    settings_path: PathBuf,
+    /// Logins the browser asked to save while the vault was locked. Memory only (never written
+    /// to disk unencrypted); saved into the vault on the next unlock, lost if the app quits first.
+    pending_saves: Vec<bridge::PendingSave>,
 }
 
 pub(crate) type Shared = Mutex<AppState>;
@@ -61,7 +72,10 @@ fn store_account_key(ak: &AccountKey) -> CmdResult<()> {
 }
 
 /// Run `f` with the state, refreshing the idle timer.
-fn with<T>(state: &State<Shared>, f: impl FnOnce(&mut AppState) -> vault_core::Result<T>) -> CmdResult<T> {
+fn with<T>(
+    state: &State<Shared>,
+    f: impl FnOnce(&mut AppState) -> vault_core::Result<T>,
+) -> CmdResult<T> {
     let mut s = state.lock().unwrap();
     s.last_activity = Instant::now();
     f(&mut s).map_err(msg)
@@ -81,10 +95,10 @@ struct Status {
 #[tauri::command]
 fn status(state: State<Shared>) -> Status {
     let mut s = state.lock().unwrap();
-    if s.account_key.is_none() {
-        if let Some(id) = s.vault.account().map(|m| m.account_id.clone()) {
-            s.account_key = load_account_key(&id);
-        }
+    if s.account_key.is_none()
+        && let Some(id) = s.vault.account().map(|m| m.account_id.clone())
+    {
+        s.account_key = load_account_key(&id);
     }
     let meta = s.vault.account();
     Status {
@@ -93,7 +107,7 @@ fn status(state: State<Shared>) -> Status {
         email: meta.map(|m| m.email.clone()).unwrap_or_default(),
         account_id: meta.map(|m| m.account_id.clone()).unwrap_or_default(),
         has_account_key: s.account_key.is_some(),
-        auto_lock_minutes: s.auto_lock_minutes,
+        auto_lock_minutes: s.settings.auto_lock_minutes,
     }
 }
 
@@ -101,7 +115,10 @@ fn status(state: State<Shared>) -> Status {
 #[tauri::command]
 fn create_account(state: State<Shared>, email: String, password: String) -> CmdResult<String> {
     let mut s = state.lock().unwrap();
-    let ak = s.vault.create_account(&email, &password, KdfParams::default()).map_err(msg)?;
+    let ak = s
+        .vault
+        .create_account(&email, &password, KdfParams::default())
+        .map_err(msg)?;
     store_account_key(&ak)?;
     let display = ak.to_display();
     s.account_key = Some(ak);
@@ -109,12 +126,16 @@ fn create_account(state: State<Shared>, email: String, password: String) -> CmdR
     Ok(display)
 }
 
+/// Unlocks, then saves any logins the browser queued while locked. Returns how many were saved.
 #[tauri::command]
-fn unlock(state: State<Shared>, password: String, account_key: Option<String>) -> CmdResult<()> {
+fn unlock(state: State<Shared>, password: String, account_key: Option<String>) -> CmdResult<usize> {
     let mut s = state.lock().unwrap();
     let ak = match account_key.filter(|k| !k.trim().is_empty()) {
         Some(text) => AccountKey::parse(&text).map_err(msg)?,
-        None => s.account_key.clone().ok_or("请输入账户密钥（在应急包上）")?,
+        None => s
+            .account_key
+            .clone()
+            .ok_or("请输入账户密钥（在应急包上）")?,
     };
     s.vault.unlock(&password, &ak).map_err(msg)?;
     // Entered by hand and correct: remember it in the keychain for next time.
@@ -123,7 +144,16 @@ fn unlock(state: State<Shared>, password: String, account_key: Option<String>) -
     }
     s.account_key = Some(ak);
     s.last_activity = Instant::now();
-    Ok(())
+    let pending = std::mem::take(&mut s.pending_saves);
+    let mut saved = 0;
+    for p in &pending {
+        if let Ok(action) = bridge::save_login(&mut s.vault, p) {
+            if action != "none" {
+                saved += 1;
+            }
+        }
+    }
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -132,8 +162,22 @@ fn lock(state: State<Shared>) {
 }
 
 #[tauri::command]
-fn set_auto_lock(state: State<Shared>, minutes: u64) {
-    state.lock().unwrap().auto_lock_minutes = minutes.clamp(1, 240);
+fn get_settings(state: State<Shared>) -> settings::Settings {
+    state.lock().unwrap().settings.clone()
+}
+
+/// Validates, applies and saves the preferences. Rejected values are not partially applied.
+#[tauri::command]
+fn set_settings(state: State<Shared>, value: settings::Settings) -> CmdResult<()> {
+    if !settings::AUTO_LOCK_CHOICES.contains(&value.auto_lock_minutes) {
+        return Err("不支持的自动锁定时间".into());
+    }
+    let mut s = state.lock().unwrap();
+    value
+        .save(&s.settings_path)
+        .map_err(|e| format!("保存设置失败：{e}"))?;
+    s.settings = value;
+    Ok(())
 }
 
 #[tauri::command]
@@ -160,7 +204,8 @@ fn update_item(state: State<Shared>, id: String, data: ItemData) -> CmdResult<It
 
 fn check_totp(d: &ItemData) -> CmdResult<()> {
     if !d.totp.trim().is_empty() {
-        totp::validate(&d.totp).map_err(|_| "两步验证密钥格式不对（应为 base32 或 otpauth:// 链接）".to_string())?;
+        totp::validate(&d.totp)
+            .map_err(|_| "两步验证密钥格式不对（应为 base32 或 otpauth:// 链接）".to_string())?;
     }
     Ok(())
 }
@@ -233,7 +278,13 @@ fn copy_field(app: AppHandle, state: State<Shared>, id: String, field: String) -
             "password" => i.data.password.clone(),
             "totp" => totp::code_now(&i.data.totp)?.code,
             "url" => i.data.urls.first().cloned().unwrap_or_default(),
-            other => i.data.fields.iter().find(|f| f.name == other).map(|f| f.value.clone()).unwrap_or_default(),
+            other => i
+                .data
+                .fields
+                .iter()
+                .find(|f| f.name == other)
+                .map(|f| f.value.clone())
+                .unwrap_or_default(),
         })
     })?;
     copy_text(app, value)
@@ -246,7 +297,9 @@ fn copy_text(app: AppHandle, text: String) -> CmdResult<()> {
 
 /// Copy to the clipboard and clear it after 30 s if it still holds the same text.
 pub(crate) fn copy_with_clear(app: AppHandle, text: String) -> CmdResult<()> {
-    app.clipboard().write_text(text.clone()).map_err(|e| e.to_string())?;
+    app.clipboard()
+        .write_text(text.clone())
+        .map_err(|e| e.to_string())?;
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(CLIPBOARD_CLEAR_SECS));
         if app.clipboard().read_text().ok().as_deref() == Some(text.as_str()) {
@@ -256,21 +309,141 @@ pub(crate) fn copy_with_clear(app: AppHandle, text: String) -> CmdResult<()> {
     Ok(())
 }
 
-#[derive(Serialize)]
-struct ImportResult {
-    imported: usize,
+/// Warnings shown to the user are capped; the total is still reported.
+const MAX_WARNINGS: usize = 200;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportRequest {
+    path: String,
+    /// Source chosen in the UI, or null for automatic detection.
+    source: Option<Source>,
+    #[serde(default)]
+    options: ImportOptions,
 }
 
+#[derive(Serialize, Default)]
+struct KindCounts {
+    login: usize,
+    note: usize,
+    card: usize,
+    identity: usize,
+}
+
+#[derive(Serialize)]
+struct SampleRow {
+    kind: ItemKind,
+    title: String,
+    username: String,
+    url: String,
+}
+
+#[derive(Serialize)]
+struct ImportPreview {
+    source: Option<Source>,
+    source_label: String,
+    total: usize,
+    by_kind: KindCounts,
+    sample: Vec<SampleRow>,
+    to_create: usize,
+    to_update: usize,
+    skipped_duplicates: usize,
+    failed_rows: usize,
+    warnings: Vec<String>,
+    warnings_total: usize,
+}
+
+#[derive(Serialize)]
+struct ImportSummary {
+    imported: usize,
+    updated: usize,
+    skipped_duplicates: usize,
+    failed_rows: usize,
+    warnings: Vec<String>,
+    warnings_total: usize,
+}
+
+fn read_import_file(req: &ImportRequest) -> CmdResult<ParsedImport> {
+    let bytes = std::fs::read(&req.path).map_err(|e| format!("读不了文件：{e}"))?;
+    import::parse_file(&bytes, req.source).map_err(msg)
+}
+
+fn capped(warnings: &[String]) -> (Vec<String>, usize) {
+    (
+        warnings.iter().take(MAX_WARNINGS).cloned().collect(),
+        warnings.len(),
+    )
+}
+
+/// Parse the file and work out what an import would do, without writing anything.
 #[tauri::command]
-fn import_file(state: State<Shared>, path: String) -> CmdResult<ImportResult> {
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("读不了文件：{e}"))?;
-    let items = import::parse_any(&text).map_err(msg)?;
-    with(&state, |s| {
-        let n = items.len();
-        for d in items {
-            s.vault.create_item(d)?;
+fn import_preview(state: State<Shared>, request: ImportRequest) -> CmdResult<ImportPreview> {
+    let parsed = read_import_file(&request)?;
+    let mut s = state.lock().unwrap();
+    s.last_activity = Instant::now();
+    let mut by_kind = KindCounts::default();
+    for it in &parsed.items {
+        match it.kind {
+            ItemKind::Login => by_kind.login += 1,
+            ItemKind::Note => by_kind.note += 1,
+            ItemKind::Card => by_kind.card += 1,
+            ItemKind::Identity => by_kind.identity += 1,
         }
-        Ok(ImportResult { imported: n })
+    }
+    let sample = parsed
+        .items
+        .iter()
+        .take(20)
+        .map(|d| SampleRow {
+            kind: d.kind,
+            title: d.title.clone(),
+            username: d.username.clone(),
+            url: d.urls.first().cloned().unwrap_or_default(),
+        })
+        .collect();
+    let plan = {
+        let existing = s.vault.all_items().map_err(msg)?;
+        import::plan::plan(&existing, parsed.items.clone(), &request.options)
+    };
+    let (warnings, warnings_total) = capped(&parsed.warnings);
+    let source = parsed.source;
+    Ok(ImportPreview {
+        source,
+        source_label: source.map(|x| x.label().to_string()).unwrap_or_default(),
+        total: parsed.items.len(),
+        by_kind,
+        sample,
+        to_create: plan.to_create,
+        to_update: plan.to_update,
+        skipped_duplicates: plan.skipped_duplicates,
+        failed_rows: parsed.failed_rows,
+        warnings,
+        warnings_total,
+    })
+}
+
+/// Import for real. Everything is written in one transaction: on failure nothing is imported.
+#[tauri::command]
+fn import_commit(state: State<Shared>, request: ImportRequest) -> CmdResult<ImportSummary> {
+    let parsed = read_import_file(&request)?;
+    let mut s = state.lock().unwrap();
+    s.last_activity = Instant::now();
+    let plan = {
+        let existing = s.vault.all_items().map_err(msg)?;
+        import::plan::plan(&existing, parsed.items, &request.options)
+    };
+    let counts = s
+        .vault
+        .apply_import(plan.ops)
+        .map_err(|e| format!("{}。没有导入任何条目（已全部撤销）", msg(e)))?;
+    let (warnings, warnings_total) = capped(&parsed.warnings);
+    Ok(ImportSummary {
+        imported: counts.created,
+        updated: counts.updated,
+        skipped_duplicates: plan.skipped_duplicates,
+        failed_rows: parsed.failed_rows,
+        warnings,
+        warnings_total,
     })
 }
 
@@ -278,14 +451,21 @@ fn import_file(state: State<Shared>, path: String) -> CmdResult<ImportResult> {
 fn export_backup(state: State<Shared>, path: String, password: String) -> CmdResult<usize> {
     let (json, n) = with(&state, |s| {
         let items = s.vault.all_items()?;
-        Ok((import::export_backup(&items, &password, KdfParams::default())?, items.len()))
+        Ok((
+            import::export_backup(&items, &password, KdfParams::default())?,
+            items.len(),
+        ))
     })?;
     std::fs::write(&path, json).map_err(|e| format!("写不了文件：{e}"))?;
     Ok(n)
 }
 
 #[tauri::command]
-fn restore_backup(state: State<Shared>, path: String, password: String) -> CmdResult<ImportResult> {
+fn restore_backup(
+    state: State<Shared>,
+    path: String,
+    password: String,
+) -> CmdResult<RestoreResult> {
     let text = std::fs::read_to_string(&path).map_err(|e| format!("读不了文件：{e}"))?;
     let items = import::import_backup(&text, &password).map_err(msg)?;
     with(&state, |s| {
@@ -296,8 +476,13 @@ fn restore_backup(state: State<Shared>, path: String, password: String) -> CmdRe
             s.vault.create_item(it.data)?;
             n += 1;
         }
-        Ok(ImportResult { imported: n })
+        Ok(RestoreResult { imported: n })
     })
+}
+
+#[derive(Serialize)]
+struct RestoreResult {
+    imported: usize,
 }
 
 #[tauri::command]
@@ -312,7 +497,9 @@ fn change_master_password(state: State<Shared>, old: String, new: String) -> Cmd
 fn reveal_account_key(state: State<Shared>, password: String) -> CmdResult<String> {
     let s = state.lock().unwrap();
     let ak = s.account_key.clone().ok_or("找不到账户密钥")?;
-    s.vault.verify_master_password(&password, &ak).map_err(msg)?;
+    s.vault
+        .verify_master_password(&password, &ak)
+        .map_err(msg)?;
     Ok(ak.to_display())
 }
 
@@ -327,39 +514,139 @@ fn save_text_file(path: String, text: String) -> CmdResult<()> {
     std::fs::write(&path, text).map_err(|e| format!("写不了文件：{e}"))
 }
 
-/// Lock after the idle timeout and tell the UI.
+/// How often the lock conditions are checked.
+const LOCK_CHECK_INTERVAL: Duration = Duration::from_secs(2);
+/// A gap between two checks much longer than the interval means the machine was asleep.
+const SLEEP_GAP: Duration = Duration::from_secs(30);
+
+/// Locks the vault on idle timeout, on sleep (wall-clock jump), or while the screen is locked,
+/// and tells the UI.
 fn spawn_auto_lock(app: AppHandle) {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(10));
-        let state = app.state::<Shared>();
-        let mut s = state.lock().unwrap();
-        let timeout = Duration::from_secs(s.auto_lock_minutes * 60);
-        if s.vault.is_unlocked() && s.last_activity.elapsed() > timeout {
-            s.vault.lock();
-            drop(s);
-            let _ = app.emit("vault-locked", ());
+    std::thread::spawn(move || {
+        let mut last_tick = SystemTime::now();
+        loop {
+            std::thread::sleep(LOCK_CHECK_INTERVAL);
+            let now = SystemTime::now();
+            let slept = now
+                .duration_since(last_tick)
+                .is_ok_and(|gap| gap > SLEEP_GAP);
+            last_tick = now;
+            let state = app.state::<Shared>();
+            let mut s = state.lock().unwrap();
+            if !s.vault.is_unlocked() {
+                continue;
+            }
+            let idle_limit = s.settings.auto_lock_minutes;
+            let idle =
+                idle_limit > 0 && s.last_activity.elapsed() > Duration::from_secs(idle_limit * 60);
+            let sleep_or_screen = s.settings.lock_on_sleep && (slept || platform::screen_locked());
+            if idle || sleep_or_screen {
+                s.vault.lock();
+                drop(s);
+                let _ = app.emit("vault-locked", ());
+            }
         }
     });
 }
 
+/// Shows the main window, used by the tray, Dock click and second launches.
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Locks the vault and tells the UI. No-op when already locked.
+fn lock_vault(app: &AppHandle) {
+    let state = app.state::<Shared>();
+    let mut s = state.lock().unwrap();
+    if s.vault.is_unlocked() {
+        s.vault.lock();
+        drop(s);
+        let _ = app.emit("vault-locked", ());
+    }
+}
+
+const MENU_OPEN: &str = "open";
+const MENU_LOCK: &str = "lock";
+const MENU_QUIT: &str = "quit";
+
+/// Menu-bar (macOS) / notification-area (Windows) icon. Closing the window only hides it;
+/// the icon is how the user brings it back or quits.
+fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, MENU_OPEN, "打开百密", true, None::<&str>)?;
+    let lock = MenuItem::with_id(app, MENU_LOCK, "立即锁定", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, MENU_QUIT, "退出", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &lock, &quit])?;
+    let builder = TrayIconBuilder::with_id("main-tray")
+        .tooltip("百密")
+        .menu(&menu)
+        // macOS convention: a click opens the menu. Elsewhere a left click opens the window.
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            MENU_OPEN => show_main_window(app),
+            MENU_LOCK => lock_vault(app),
+            MENU_QUIT => {
+                lock_vault(app);
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show_main_window(tray.app_handle());
+            }
+        });
+    // macOS uses a monochrome padlock template so it adapts to light and dark menu bars.
+    // Windows keeps the coloured app icon.
+    let icon = if cfg!(target_os = "macos") {
+        tauri::image::Image::from_bytes(include_bytes!("../icons/tray-template.png"))?
+    } else {
+        app.default_window_icon().cloned().ok_or(tauri::Error::WindowNotFound)?
+    };
+    builder.icon(icon).icon_as_template(cfg!(target_os = "macos")).build(app)?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        // Must be registered first: a second launch hands over to the running instance.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main_window(app)))
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // Hide instead of quitting: the vault stays unlocked until the auto-lock rules fire.
+                api.prevent_close();
+                let app = window.app_handle();
+                let lock_on_close = app.state::<Shared>().lock().unwrap().settings.lock_on_close;
+                if lock_on_close {
+                    lock_vault(app);
+                }
+                let _ = window.hide();
+            }
+        })
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let vault = Vault::open(dir.join("vault.db"))?;
+            let settings_path = settings::Settings::path_in(&dir);
+            let settings = settings::Settings::load(&settings_path);
             app.manage::<Shared>(Mutex::new(AppState {
                 vault,
                 account_key: None,
                 last_activity: Instant::now(),
-                auto_lock_minutes: 10,
+                settings,
+                settings_path,
+                pending_saves: Vec::new(),
             }));
             spawn_auto_lock(app.handle().clone());
             bridge::spawn(app.handle().clone());
+            setup_tray(app.handle())?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -367,7 +654,8 @@ pub fn run() {
             create_account,
             unlock,
             lock,
-            set_auto_lock,
+            get_settings,
+            set_settings,
             list_items,
             get_item,
             create_item,
@@ -385,7 +673,8 @@ pub fn run() {
             run_audit,
             copy_field,
             copy_text,
-            import_file,
+            import_preview,
+            import_commit,
             export_backup,
             restore_backup,
             change_master_password,
@@ -393,6 +682,14 @@ pub fn run() {
             save_text_file,
             install_browser_integration,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running 100pass");
+        .build(tauri::generate_context!())
+        .expect("error while building 100pass");
+    app.run(|app, event| match event {
+        // Dock icon clicked while no window is visible.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => show_main_window(app),
+        // Quit (⌘Q, menu, tray): never leave the vault unlocked after the process ends.
+        RunEvent::Exit => lock_vault(app),
+        _ => {}
+    });
 }

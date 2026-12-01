@@ -52,6 +52,18 @@ struct Request {
     title: String,
 }
 
+/// A login waiting for the vault to unlock. The password is wiped from memory when dropped.
+#[derive(zeroize::ZeroizeOnDrop)]
+pub struct PendingSave {
+    url: String,
+    title: String,
+    username: String,
+    password: String,
+}
+
+/// At most this many logins wait for unlock; the oldest is dropped first.
+const MAX_PENDING: usize = 20;
+
 pub fn spawn(app: AppHandle) {
     std::thread::spawn(move || {
         if let Err(e) = serve(app) {
@@ -127,7 +139,32 @@ fn handle(app: &AppHandle, req: Request) -> Result<Value, String> {
         return Ok(json!({"ok": true, "unlocked": s.vault.is_unlocked(), "initialized": s.vault.is_initialized()}));
     }
     if !s.vault.is_unlocked() {
-        return Err("locked".into());
+        if !s.vault.is_initialized() {
+            return Err("locked".into());
+        }
+        // Locked: still accept logins to save. They wait in memory and go into the vault on unlock.
+        return match req.cmd.as_str() {
+            "check_save" => Ok(json!({"ok": true, "action": "create", "locked": true})),
+            "save" => {
+                if req.password.is_empty() {
+                    return Err("empty password".into());
+                }
+                let key = (host_of(&req.url).unwrap_or_default(), req.username.trim().to_lowercase());
+                s.pending_saves
+                    .retain(|p| (host_of(&p.url).unwrap_or_default(), p.username.trim().to_lowercase()) != key);
+                if s.pending_saves.len() >= MAX_PENDING {
+                    s.pending_saves.remove(0);
+                }
+                s.pending_saves.push(PendingSave {
+                    url: req.url.clone(),
+                    title: req.title.clone(),
+                    username: req.username.clone(),
+                    password: req.password.clone(),
+                });
+                Ok(json!({"ok": true, "action": "queued"}))
+            }
+            _ => Err("locked".into()),
+        };
     }
     s.last_activity = Instant::now();
     let v = &mut s.vault;
@@ -191,33 +228,44 @@ fn handle(app: &AppHandle, req: Request) -> Result<Value, String> {
             if req.password.is_empty() {
                 return Err("empty password".into());
             }
-            match find_same_login(v, &req.url, &req.username)? {
-                Some((id, pw)) if pw == req.password => Ok(json!({"ok": true, "action": "none", "id": id})),
-                Some((id, _)) => {
-                    let mut data = v.get(&id).map_err(|e| e.to_string())?.data.clone();
-                    data.password = req.password.clone();
-                    v.update_item(&id, data).map_err(|e| e.to_string())?;
-                    Ok(json!({"ok": true, "action": "updated", "id": id}))
-                }
-                None => {
-                    let host = host_of(&req.url).unwrap_or_default();
-                    let origin_url = origin_of(&req.url);
-                    let title = if req.title.trim().is_empty() { host } else { req.title.trim().to_string() };
-                    let item = v
-                        .create_item(ItemData {
-                            kind: ItemKind::Login,
-                            title,
-                            username: req.username.clone(),
-                            password: req.password.clone(),
-                            urls: vec![origin_url],
-                            ..Default::default()
-                        })
-                        .map_err(|e| e.to_string())?;
-                    Ok(json!({"ok": true, "action": "created", "id": item.id}))
-                }
-            }
+            let p = PendingSave {
+                url: req.url.clone(),
+                title: req.title.clone(),
+                username: req.username.clone(),
+                password: req.password.clone(),
+            };
+            let action = save_login(v, &p)?;
+            Ok(json!({"ok": true, "action": action}))
         }
         other => Err(format!("unknown command {other}")),
+    }
+}
+
+/// Create the login, or update its password if the site already has this username.
+/// Returns "created", "updated" or "none" (already saved with this password).
+pub fn save_login(v: &mut vault_core::Vault, p: &PendingSave) -> Result<&'static str, String> {
+    match find_same_login(v, &p.url, &p.username)? {
+        Some((_, pw)) if pw == p.password => Ok("none"),
+        Some((id, _)) => {
+            let mut data = v.get(&id).map_err(|e| e.to_string())?.data.clone();
+            data.password = p.password.clone();
+            v.update_item(&id, data).map_err(|e| e.to_string())?;
+            Ok("updated")
+        }
+        None => {
+            let host = host_of(&p.url).unwrap_or_default();
+            let title = if p.title.trim().is_empty() { host } else { p.title.trim().to_string() };
+            v.create_item(ItemData {
+                kind: ItemKind::Login,
+                title,
+                username: p.username.clone(),
+                password: p.password.clone(),
+                urls: vec![origin_of(&p.url)],
+                ..Default::default()
+            })
+            .map_err(|e| e.to_string())?;
+            Ok("created")
+        }
     }
 }
 

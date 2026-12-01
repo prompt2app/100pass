@@ -17,4 +17,4 @@ pub use account_key::AccountKey;
 pub use crypto::KdfParams;
 pub use error::{Error, Result};
 pub use model::{Field, Item, ItemData, ItemKind, ItemSummary};
-pub use vault::{ListFilter, Vault};
+pub use vault::{ImportCounts, ListFilter, Vault};

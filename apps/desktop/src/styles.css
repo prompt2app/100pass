@@ -617,3 +617,47 @@ label.slider input {
 .toast.error {
   background: var(--danger);
 }
+
+/* Settings: import flow and auto-lock notices */
+.warn {
+  color: var(--danger);
+  font-size: 13px;
+}
+.import-preview,
+.import-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+.import-sample {
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--border, #ddd);
+  border-radius: 6px;
+}
+.import-sample table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.import-sample th,
+.import-sample td {
+  text-align: left;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border, #eee);
+  overflow-wrap: anywhere;
+}
+.import-warnings ul {
+  margin: 4px 0;
+  padding-left: 18px;
+  max-height: 160px;
+  overflow: auto;
+}
+.import-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: none;
+  padding: 0;
+}

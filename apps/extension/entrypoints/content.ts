@@ -748,13 +748,14 @@ function run() {
 
   async function showSaveBar() {
     if (!isTop || root.querySelector(".bar")) return;
-    const p = await send<{ action: "create" | "update"; username: string; site: string } | null>({ type: "get-pending" }).catch(() => null);
+    const p = await send<{ action: "create" | "update"; locked?: boolean; username: string; site: string } | null>({ type: "get-pending" }).catch(() => null);
     if (!p) return;
     const bar = el("div", "bar");
     bar.append(
       el("div", "t", p.action === "update" ? "更新百密里的密码？" : "保存到百密？"),
       el("div", "s", `${p.username || "（无用户名）"} · ${p.site}`),
     );
+    if (p.locked) bar.append(el("div", "s", "百密已锁定，先暂存，解锁后自动保存"));
     const row = el("div", "row");
     const no = el("button", "btn", p.action === "update" ? "不更新" : "不保存");
     const yes = el("button", "btn p", p.action === "update" ? "更新" : "保存");
@@ -764,8 +765,8 @@ function run() {
     });
     yes.addEventListener("click", async (e) => {
       if (!e.isTrusted) return;
-      const r = await send<{ ok: boolean; error?: string }>({ type: "save-confirm" });
-      bar.replaceChildren(el("div", "t", r?.ok ? "已保存到百密" : r?.error === "locked" ? "百密已锁定，请先解锁再保存" : "保存失败"));
+      const r = await send<{ ok: boolean; action?: string; error?: string }>({ type: "save-confirm" });
+      bar.replaceChildren(el("div", "t", r?.ok ? (r.action === "queued" ? "已暂存，解锁百密后自动保存" : "已保存到百密") : r?.error === "locked" ? "百密已锁定，请先解锁再保存" : "保存失败"));
       setTimeout(() => bar.remove(), 2000);
     });
     row.append(no, yes);

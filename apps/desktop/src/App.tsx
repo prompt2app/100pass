@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { ImportPanel } from "./ImportPanel";
 import {
   api,
   AuditReport,
@@ -16,6 +17,7 @@ import {
   kindLabel,
   ListFilter,
   PasswordOptions,
+  Settings,
   Status,
   TotpCode,
 } from "./api";
@@ -90,7 +92,15 @@ export default function App() {
       />
     );
   } else if (!status.unlocked) {
-    screen = <UnlockScreen status={status} onUnlocked={refresh} />;
+    screen = (
+      <UnlockScreen
+        status={status}
+        onUnlocked={(saved) => {
+          refresh();
+          if (saved > 0) toast.show(`已把锁定期间浏览器里登录的 ${saved} 个账号保存到百密`);
+        }}
+      />
+    );
   } else {
     screen = <MainScreen status={status} toast={toast.show} onLocked={refresh} />;
   }
@@ -220,7 +230,7 @@ function AccountKeyScreen({
   );
 }
 
-function UnlockScreen({ status, onUnlocked }: { status: Status; onUnlocked: () => void }) {
+function UnlockScreen({ status, onUnlocked }: { status: Status; onUnlocked: (saved: number) => void }) {
   const [pw, setPw] = useState("");
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -230,8 +240,8 @@ function UnlockScreen({ status, onUnlocked }: { status: Status; onUnlocked: () =
     setBusy(true);
     setError("");
     try {
-      await api.unlock(pw, status.has_account_key ? undefined : key);
-      onUnlocked();
+      const saved = await api.unlock(pw, status.has_account_key ? undefined : key);
+      onUnlocked(saved);
     } catch (err) {
       setError(errText(err));
       setPw("");
@@ -1069,8 +1079,69 @@ function AuditView({ onOpen }: { onOpen: (id: string) => void }) {
 
 // ---------- settings ----------
 
+/** Minutes → natural Chinese, e.g. 60 → "1 小时", 1440 → "1 天", 0 → "从不自动锁定". */
+function autoLockLabel(m: number) {
+  if (m === 0) return "从不自动锁定";
+  if (m % 1440 === 0) return `${m / 1440} 天`;
+  if (m % 60 === 0) return `${m / 60} 小时`;
+  return `${m} 分钟`;
+}
+const AUTO_LOCK_CHOICES = [1, 5, 10, 15, 30, 60, 120, 240, 480, 1440, 0];
+
+function AutoLockSection({ toast }: { toast: Toast }) {
+  const [prefs, setPrefs] = useState<Settings | null>(null);
+  useEffect(() => {
+    api.getSettings().then(setPrefs).catch(() => undefined);
+    // Load once; the error toast is not needed for a read that only shows defaults.
+  }, []);
+
+  const update = (patch: Partial<Settings>) => {
+    if (!prefs) return;
+    const next = { ...prefs, ...patch };
+    setPrefs(next);
+    api.setSettings(next).catch((e) => {
+      toast(errText(e), true);
+      api.getSettings().then(setPrefs).catch(() => undefined);
+    });
+  };
+
+  if (!prefs) return null;
+  return (
+    <section>
+      <h3>自动锁定</h3>
+      <div className="input-row">
+        {prefs.auto_lock_minutes !== 0 && "闲置"}
+        <select value={prefs.auto_lock_minutes} onChange={(e) => update({ auto_lock_minutes: +e.target.value })}>
+          {AUTO_LOCK_CHOICES.map((m) => (
+            <option key={m} value={m}>
+              {autoLockLabel(m)}
+            </option>
+          ))}
+        </select>
+        {prefs.auto_lock_minutes !== 0 && "后锁定"}
+      </div>
+      {prefs.auto_lock_minutes === 0 && (
+        <p className="warn">电脑离开时别人可以直接看到你的密码，只建议在家里自己用的电脑上选。</p>
+      )}
+      <label className="check">
+        <input type="checkbox" checked={prefs.lock_on_sleep} onChange={(e) => update({ lock_on_sleep: e.target.checked })} />
+        电脑睡眠或锁屏时锁定
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={prefs.lock_on_close} onChange={(e) => update({ lock_on_close: e.target.checked })} />
+        关闭窗口时锁定
+      </label>
+      <p className="muted small-text">
+        关闭窗口只会隐藏，百密仍在菜单栏（托盘）里运行，保持解锁，直到自动锁定时间到。要彻底退出请用菜单栏图标里的「退出」或 ⌘Q（退出时会锁定）。
+      </p>
+      <p className="muted small-text">
+        锁定期间在浏览器里登录，照样可以点「保存」：账号先暂存在内存里，下次解锁时自动存进百密（期间退出百密则不保存）。
+      </p>
+    </section>
+  );
+}
+
 function SettingsView({ status, toast, onImported }: { status: Status; toast: Toast; onImported: () => void }) {
-  const [autoLock, setAutoLock] = useState(status.auto_lock_minutes);
   const [revealPw, setRevealPw] = useState("");
   const [revealed, setRevealed] = useState("");
   const [oldPw, setOldPw] = useState("");
@@ -1107,25 +1178,7 @@ function SettingsView({ status, toast, onImported }: { status: Status; toast: To
         </button>
       </section>
 
-      <section>
-        <h3>导入</h3>
-        <p className="muted">
-          支持 Chrome / Edge 导出的密码 CSV、Bitwarden（JSON 或 CSV）、1Password CSV、KeePassXC CSV、Firefox CSV。导入后请删除导出的文件，它是明文的。
-        </p>
-        <button
-          onClick={() =>
-            run(async () => {
-              const path = await open({ multiple: false, filters: [{ name: "导出文件", extensions: ["csv", "json"] }] });
-              if (typeof path !== "string") return;
-              const r = await api.importFile(path);
-              toast(`已导入 ${r.imported} 个条目`);
-              onImported();
-            })
-          }
-        >
-          选择文件导入
-        </button>
-      </section>
+      <ImportPanel toast={toast} onImported={onImported} />
 
       <section>
         <h3>备份</h3>
@@ -1163,27 +1216,7 @@ function SettingsView({ status, toast, onImported }: { status: Status; toast: To
         </div>
       </section>
 
-      <section>
-        <h3>自动锁定</h3>
-        <div className="input-row">
-          闲置
-          <select
-            value={autoLock}
-            onChange={(e) => {
-              const m = +e.target.value;
-              setAutoLock(m);
-              api.setAutoLock(m);
-            }}
-          >
-            {[1, 5, 10, 15, 30, 60, 120, 240].map((m) => (
-              <option key={m} value={m}>
-                {m} 分钟
-              </option>
-            ))}
-          </select>
-          后锁定
-        </div>
-      </section>
+      <AutoLockSection toast={toast} />
 
       <section>
         <h3>账户密钥与应急包</h3>

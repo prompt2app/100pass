@@ -83,12 +83,61 @@ export interface AuditReport {
   entries: { id: string; title: string; issues: Issue[] }[];
 }
 
+/** Source ids match the Rust `Source` enum; `null` means automatic detection. */
+export type ImportSource =
+  | "onepassword" | "chrome" | "edge" | "apple" | "firefox" | "bitwarden" | "lastpass" | "dashlane"
+  | "keepass" | "protonpass" | "nordpass" | "enpass" | "keeper" | "roboform" | "other";
+
+export type ConflictMode = "keep_both" | "update_password";
+
+export interface ImportOptions {
+  conflict: ConflictMode;
+  tag: string | null;
+}
+
+export interface ImportRequest {
+  path: string;
+  source: ImportSource | null;
+  options: ImportOptions;
+}
+
+export interface ImportPreview {
+  source: ImportSource | null;
+  source_label: string;
+  total: number;
+  by_kind: { login: number; note: number; card: number; identity: number };
+  sample: { kind: ItemKind; title: string; username: string; url: string }[];
+  to_create: number;
+  to_update: number;
+  skipped_duplicates: number;
+  failed_rows: number;
+  warnings: string[];
+  warnings_total: number;
+}
+
+export interface ImportSummary {
+  imported: number;
+  updated: number;
+  skipped_duplicates: number;
+  failed_rows: number;
+  warnings: string[];
+  warnings_total: number;
+}
+
+export interface Settings {
+  /** Idle minutes before locking; 0 = never. */
+  auto_lock_minutes: number;
+  lock_on_sleep: boolean;
+  lock_on_close: boolean;
+}
+
 export const api = {
   status: () => invoke<Status>("status"),
   createAccount: (email: string, password: string) => invoke<string>("create_account", { email, password }),
-  unlock: (password: string, accountKey?: string) => invoke<void>("unlock", { password, accountKey: accountKey || null }),
+  unlock: (password: string, accountKey?: string) => invoke<number>("unlock", { password, accountKey: accountKey || null }),
   lock: () => invoke<void>("lock"),
-  setAutoLock: (minutes: number) => invoke<void>("set_auto_lock", { minutes }),
+  getSettings: () => invoke<Settings>("get_settings"),
+  setSettings: (value: Settings) => invoke<void>("set_settings", { value }),
   list: (filter: ListFilter) => invoke<ItemSummary[]>("list_items", { filter }),
   get: (id: string) => invoke<Item>("get_item", { id }),
   create: (data: ItemData) => invoke<Item>("create_item", { data }),
@@ -106,7 +155,8 @@ export const api = {
   audit: () => invoke<AuditReport>("run_audit"),
   copyField: (id: string, field: string) => invoke<void>("copy_field", { id, field }),
   copyText: (text: string) => invoke<void>("copy_text", { text }),
-  importFile: (path: string) => invoke<{ imported: number }>("import_file", { path }),
+  importPreview: (request: ImportRequest) => invoke<ImportPreview>("import_preview", { request }),
+  importCommit: (request: ImportRequest) => invoke<ImportSummary>("import_commit", { request }),
   exportBackup: (path: string, password: string) => invoke<number>("export_backup", { path, password }),
   restoreBackup: (path: string, password: string) => invoke<{ imported: number }>("restore_backup", { path, password }),
   changeMasterPassword: (old: string, next: string) => invoke<void>("change_master_password", { old, new: next }),

@@ -10,3 +10,4 @@ apps/extension/.wxt/
 apps/extension/.keys/*.pem
 release/
 docs/
+target.noindex/

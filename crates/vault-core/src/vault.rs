@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::account_key::AccountKey;
 use crate::crypto::{self, KdfParams, SecretKey, fill_random};
 use crate::error::{Error, Result};
+use crate::import::ImportOp;
 use crate::model::{Item, ItemData, ItemSummary};
 use crate::url::match_score;
 
@@ -308,6 +309,76 @@ impl Vault {
         self.write_item(item)
     }
 
+    /// Apply an import plan in one SQLite transaction: either every operation is written or
+    /// none is, and the in-memory cache only changes after the commit succeeds.
+    pub fn apply_import(&mut self, ops: Vec<ImportOp>) -> Result<ImportCounts> {
+        self.mk()?;
+        let now = now_ms();
+        let mut rows: Vec<(Option<Vec<u8>>, Item, Vec<u8>)> = Vec::with_capacity(ops.len());
+        for op in ops {
+            match op {
+                ImportOp::Create(data) => {
+                    let item = Item {
+                        id: uuid::Uuid::new_v4().to_string(),
+                        created_at: now,
+                        updated_at: now,
+                        trashed_at: None,
+                        password_changed_at: if data.password.is_empty() {
+                            None
+                        } else {
+                            Some(now)
+                        },
+                        data: normalize(data),
+                    };
+                    let blob = self.encrypt_item(&item)?;
+                    rows.push((None, item, blob));
+                }
+                ImportOp::UpdatePassword { id, password } => {
+                    let existing = self.items.get(&id).cloned().ok_or(Error::NotFound)?;
+                    // The previous version goes to history, like update_item does.
+                    let previous = self.encrypt_item(&existing)?;
+                    let mut item = existing;
+                    item.data.password = password;
+                    item.password_changed_at = Some(now);
+                    item.updated_at = now;
+                    let blob = self.encrypt_item(&item)?;
+                    rows.push((Some(previous), item, blob));
+                }
+            }
+        }
+        let tx = self.db.transaction()?;
+        for (previous, item, blob) in &rows {
+            if let Some(prev) = previous {
+                tx.execute(
+                    "INSERT INTO history(item_id, blob, saved_at) VALUES(?1, ?2, ?3)",
+                    params![item.id, prev, now],
+                )?;
+                tx.execute(
+                    "DELETE FROM history WHERE item_id=?1 AND seq NOT IN
+                       (SELECT seq FROM history WHERE item_id=?1 ORDER BY seq DESC LIMIT ?2)",
+                    params![item.id, HISTORY_KEEP],
+                )?;
+            }
+            tx.execute(
+                "INSERT INTO items(id, blob, updated_at, deleted, dirty) VALUES(?1, ?2, ?3, 0, 1)
+                 ON CONFLICT(id) DO UPDATE SET blob=excluded.blob, updated_at=excluded.updated_at,
+                    deleted=0, dirty=1",
+                params![item.id, blob, item.updated_at],
+            )?;
+        }
+        tx.commit()?;
+        let mut counts = ImportCounts::default();
+        for (previous, item, _) in rows {
+            if previous.is_some() {
+                counts.updated += 1;
+            } else {
+                counts.created += 1;
+            }
+            self.items.insert(item.id.clone(), item);
+        }
+        Ok(counts)
+    }
+
     pub fn update_item(&mut self, id: &str, data: ItemData) -> Result<Item> {
         let mut item = self.items.get(id).cloned().ok_or(Error::NotFound)?;
         let data = normalize(data);
@@ -405,15 +476,11 @@ impl Vault {
                 if filter.favorites && !i.data.favorite {
                     return false;
                 }
-                if let Some(k) = filter.kind {
-                    if i.data.kind != k {
-                        return false;
-                    }
+                if filter.kind.is_some_and(|k| i.data.kind != k) {
+                    return false;
                 }
-                if let Some(t) = &filter.tag {
-                    if !i.data.tags.iter().any(|x| x == t) {
-                        return false;
-                    }
+                if filter.tag.as_ref().is_some_and(|t| !i.data.tags.iter().any(|x| x == t)) {
+                    return false;
                 }
                 q.is_empty() || matches_query(i, &q)
             })
@@ -542,6 +609,13 @@ impl Vault {
     }
 }
 
+/// Counts returned by `apply_import`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ImportCounts {
+    pub created: usize,
+    pub updated: usize,
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ListFilter {
@@ -651,6 +725,51 @@ mod tests {
         assert!(v.unlock("old password", &ak).is_err());
         v.unlock("new password", &ak).unwrap();
         assert_eq!(v.get(&id).unwrap().data.password, "p");
+    }
+
+    #[test]
+    fn apply_import_creates_updates_with_history_and_is_all_or_nothing() {
+        use crate::import::ImportOp;
+        let mut v = Vault::open_in_memory().unwrap();
+        let ak = v
+            .create_account("", "password1", KdfParams::insecure_for_tests())
+            .unwrap();
+        let existing = v
+            .create_item(login("GitHub", "scott", "old", "github.com"))
+            .unwrap()
+            .id;
+
+        // A failing batch (unknown id) must leave nothing behind, neither in the DB nor in memory.
+        let bad = vec![
+            ImportOp::Create(login("New", "a", "b", "new.example")),
+            ImportOp::UpdatePassword {
+                id: "missing".into(),
+                password: "x".into(),
+            },
+        ];
+        assert!(matches!(v.apply_import(bad), Err(Error::NotFound)));
+        assert_eq!(v.all_items().unwrap().len(), 1);
+
+        let ok = vec![
+            ImportOp::Create(login("New", "a", "b", "new.example")),
+            ImportOp::UpdatePassword {
+                id: existing.clone(),
+                password: "new".into(),
+            },
+        ];
+        let counts = v.apply_import(ok).unwrap();
+        assert_eq!(
+            counts,
+            ImportCounts {
+                created: 1,
+                updated: 1
+            }
+        );
+        assert_eq!(v.get(&existing).unwrap().data.password, "new");
+        assert_eq!(v.history(&existing).unwrap()[0].data.password, "old");
+        v.lock();
+        v.unlock("password1", &ak).unwrap();
+        assert_eq!(v.all_items().unwrap().len(), 2, "batch is persisted");
     }
 
     #[test]

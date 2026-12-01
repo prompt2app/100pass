@@ -1,0 +1,4 @@
+# Build output lives in a ".noindex" folder so macOS Spotlight / Launchpad don't list
+# every intermediate 100pass.app next to the installed one.
+[build]
+target-dir = "target.noindex"
