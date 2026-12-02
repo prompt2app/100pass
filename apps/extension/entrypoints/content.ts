@@ -23,7 +23,27 @@ function run() {
   type Mode = "login" | "totp";
   type Creds = { username?: string; password?: string; totp?: string | null };
 
-  const send = <T = any>(msg: Record<string, unknown>) => chrome.runtime.sendMessage(msg) as Promise<T>;
+  // After the extension is updated or reloaded, scripts already in open pages are cut off from it
+  // ("Extension context invalidated"). Then stay quiet, except when the user clicks one of our buttons:
+  // tell them to reload the page instead of doing nothing.
+  const USER_ACTIONS = ["find", "show", "fill", "card-fill", "save-confirm"];
+  let orphaned = false;
+  const send = <T = any>(msg: Record<string, unknown>): Promise<T> => {
+    const cutOff = () => {
+      if (USER_ACTIONS.includes(String(msg.type))) toast("100Pass 插件已更新，请刷新页面后再试");
+      if (!orphaned) {
+        orphaned = true;
+        removeCard();
+        closeMenu();
+      }
+      return Promise.reject(new Error("extension reloaded"));
+    };
+    if (orphaned || !chrome.runtime?.id) return cutOff();
+    return (chrome.runtime.sendMessage(msg) as Promise<T>).catch((e) => {
+      if (/context invalidated/i.test(String(e?.message ?? e))) return cutOff();
+      throw e;
+    });
+  };
   const isTop = window === window.top;
 
   // ---------- field detection ----------
