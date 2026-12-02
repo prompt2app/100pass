@@ -32,8 +32,6 @@ pub fn allowed_origins() -> Vec<String> {
 #[derive(Deserialize)]
 struct Request {
     #[serde(default)]
-    rid: Value,
-    #[serde(default)]
     origin: String,
     cmd: String,
     #[serde(default)]
@@ -100,10 +98,17 @@ fn serve(app: AppHandle) -> std::io::Result<()> {
                     Ok(0) | Err(_) => break,
                     Ok(_) => {}
                 }
-                let reply = match serde_json::from_str::<Request>(&line) {
-                    Ok(req) => {
-                        let rid = req.rid.clone();
-                        let mut v = handle(&app, req).unwrap_or_else(|e| json!({"ok": false, "error": e}));
+                let reply = match serde_json::from_str::<Value>(&line) {
+                    Ok(raw) => {
+                        let rid = raw.get("rid").cloned().unwrap_or(Value::Null);
+                        let result = if raw.get("origin").and_then(Value::as_str) == Some(crate::cli::ORIGIN) {
+                            crate::cli::handle(&app, raw)
+                        } else {
+                            serde_json::from_value::<Request>(raw)
+                                .map_err(|e| format!("bad request: {e}"))
+                                .and_then(|req| handle(&app, req))
+                        };
+                        let mut v = result.unwrap_or_else(|e| json!({"ok": false, "error": e}));
                         v["rid"] = rid;
                         v
                     }
@@ -309,7 +314,7 @@ fn host_binary() -> Result<std::path::PathBuf, String> {
 fn manifest_json(host: &std::path::Path) -> String {
     serde_json::to_string_pretty(&json!({
         "name": vault_core::ipc::NATIVE_HOST_NAME,
-        "description": "100pass 百密 browser bridge",
+        "description": "100Pass browser bridge",
         "path": host,
         "type": "stdio",
         "allowed_origins": allowed_origins(),

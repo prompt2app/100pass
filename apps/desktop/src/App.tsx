@@ -1189,6 +1189,71 @@ function autoLockLabel(m: number) {
 }
 const AUTO_LOCK_CHOICES = [1, 5, 10, 15, 30, 60, 120, 240, 480, 1440, 0];
 
+const CLI_EXAMPLES = `100pass list                              # 列出条目（不含密码）
+100pass get github.com                   # 查看条目，密码默认隐藏
+100pass get GitHub --field password      # 只输出密码
+100pass read 100pass://GitHub/username   # 按引用读取一个字段
+100pass totp GitHub                      # 当前一次性验证码
+DB_PASS=100pass://阿里云数据库/password 100pass run -- ./deploy.sh
+                                         # 把密码作为环境变量传给命令`;
+
+const CLI_AI_HINT = `需要账号密码时，用 100pass 命令行从 100Pass 密码管理器读取，不要让我手动粘贴：
+- 100pass search <关键词> --json 找条目（不含密码）
+- 100pass get <条目ID> --field password 读取单个字段（username / password / totp / url / 自定义字段名）
+- 传给程序时优先用 100pass run -- <命令>，环境变量写成 100pass://<条目>/<字段>，输出里的密码会被遮住
+- 第一次读取时 100Pass 会弹窗让我确认，请稍等。`;
+
+function CliSection({ toast }: { toast: Toast }) {
+  const [installed, setInstalled] = useState<string | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.cliInstalled().then(setInstalled).catch(() => setInstalled(null));
+  }, []);
+  const install = async () => {
+    setBusy(true);
+    try {
+      const where = await api.installCli();
+      setInstalled(where);
+      toast(`已安装到 ${where}，打开新的终端窗口即可使用 100pass`);
+    } catch (e) {
+      toast(errText(e), true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section>
+      <h3 className="with-icon">
+        <span className="cli-badge">&gt;_</span>命令行工具（CLI）
+      </h3>
+      <p className="muted">
+        在终端里用 <code>100pass</code> 命令读取条目、填进脚本，也可以让 Claude Code 等 AI 助手按需读取账号密码。命令行只读，不能修改条目；它从正在运行的
+        100Pass 取数据，100Pass 锁定时读不到。第一次读取会弹窗请你确认，允许后 10 分钟内持续使用不再询问，锁定后要重新允许。
+      </p>
+      <div className="input-row">
+        <button onClick={install} disabled={busy}>
+          {installed ? "重新安装" : "安装 100pass 命令"}
+        </button>
+        {installed && <span className="muted small-text">已安装：{installed}</span>}
+      </div>
+      <pre className="code-block">{CLI_EXAMPLES}</pre>
+      <p className="muted small-text">给 AI 助手的说明（可以放进 CLAUDE.md 等项目说明里）：</p>
+      <pre className="code-block">{CLI_AI_HINT}</pre>
+      <button
+        className="small"
+        onClick={() =>
+          navigator.clipboard.writeText(CLI_AI_HINT).then(
+            () => toast("已复制"),
+            () => toast("复制失败", true),
+          )
+        }
+      >
+        复制这段说明
+      </button>
+    </section>
+  );
+}
+
 function SiteIconSection({ toast }: { toast: Toast }) {
   const [prefs, setPrefs] = useState<Settings | null>(null);
   useEffect(() => {
@@ -1313,6 +1378,8 @@ function SettingsView({ status, toast, onImported }: { status: Status; toast: To
           连接浏览器
         </button>
       </section>
+
+      <CliSection toast={toast} />
 
       <ImportPanel toast={toast} onImported={onImported} />
 

@@ -2,6 +2,7 @@
 //! only receives what it needs to display, through the commands below.
 
 mod bridge;
+mod cli;
 mod favicon;
 mod platform;
 mod settings;
@@ -35,6 +36,8 @@ pub(crate) struct AppState {
     /// Logins the browser asked to save while the vault was locked. Memory only (never written
     /// to disk unencrypted); saved into the vault on the next unlock, lost if the app quits first.
     pending_saves: Vec<bridge::PendingSave>,
+    /// The user allowed the command-line tool; cleared on lock.
+    cli_grant: Option<cli::Grant>,
 }
 
 pub(crate) type Shared = Mutex<AppState>;
@@ -95,11 +98,16 @@ struct Status {
 
 #[tauri::command]
 fn status(state: State<Shared>) -> Status {
+    // Read the keychain without holding the state lock: macOS may show a permission prompt
+    // (e.g. after an update), and the browser bridge and CLI must not hang meanwhile.
+    let need_key = {
+        let s = state.lock().unwrap();
+        if s.account_key.is_none() { s.vault.account().map(|m| m.account_id.clone()) } else { None }
+    };
+    let loaded = need_key.and_then(|id| load_account_key(&id));
     let mut s = state.lock().unwrap();
-    if s.account_key.is_none()
-        && let Some(id) = s.vault.account().map(|m| m.account_id.clone())
-    {
-        s.account_key = load_account_key(&id);
+    if s.account_key.is_none() && loaded.is_some() {
+        s.account_key = loaded;
     }
     let meta = s.vault.account();
     Status {
@@ -159,7 +167,9 @@ fn unlock(state: State<Shared>, password: String, account_key: Option<String>) -
 
 #[tauri::command]
 fn lock(state: State<Shared>) {
-    state.lock().unwrap().vault.lock();
+    let mut s = state.lock().unwrap();
+    s.vault.lock();
+    s.cli_grant = None;
 }
 
 #[tauri::command]
@@ -544,6 +554,16 @@ fn install_browser_integration() -> CmdResult<Vec<String>> {
 }
 
 #[tauri::command]
+fn cli_installed() -> Option<String> {
+    cli::installed_path()
+}
+
+#[tauri::command]
+async fn install_cli() -> CmdResult<String> {
+    cli::install()
+}
+
+#[tauri::command]
 fn save_text_file(path: String, text: String) -> CmdResult<()> {
     std::fs::write(&path, text).map_err(|e| format!("写不了文件：{e}"))
 }
@@ -576,6 +596,7 @@ fn spawn_auto_lock(app: AppHandle) {
             let sleep_or_screen = s.settings.lock_on_sleep && (slept || platform::screen_locked());
             if idle || sleep_or_screen {
                 s.vault.lock();
+                s.cli_grant = None;
                 drop(s);
                 let _ = app.emit("vault-locked", ());
             }
@@ -598,6 +619,7 @@ fn lock_vault(app: &AppHandle) {
     let mut s = state.lock().unwrap();
     if s.vault.is_unlocked() {
         s.vault.lock();
+        s.cli_grant = None;
         drop(s);
         let _ = app.emit("vault-locked", ());
     }
@@ -677,6 +699,7 @@ pub fn run() {
                 settings,
                 settings_path,
                 pending_saves: Vec::new(),
+                cli_grant: None,
             }));
             spawn_auto_lock(app.handle().clone());
             bridge::spawn(app.handle().clone());
@@ -716,6 +739,8 @@ pub fn run() {
             reveal_account_key,
             save_text_file,
             install_browser_integration,
+            cli_installed,
+            install_cli,
         ])
         .build(tauri::generate_context!())
         .expect("error while building 100pass");

@@ -169,6 +169,8 @@ export const api = {
   revealAccountKey: (password: string) => invoke<string>("reveal_account_key", { password }),
   saveTextFile: (path: string, text: string) => invoke<void>("save_text_file", { path, text }),
   installBrowserIntegration: () => invoke<string[]>("install_browser_integration"),
+  cliInstalled: () => invoke<string | null>("cli_installed"),
+  installCli: () => invoke<string>("install_cli"),
 };
 
 export const emptyItem = (kind: ItemKind = "login"): ItemData => ({

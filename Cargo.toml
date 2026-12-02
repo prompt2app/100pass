@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/vault-core", "apps/desktop/src-tauri", "crates/native-host"]
+members = ["crates/vault-core", "apps/desktop/src-tauri", "crates/native-host", "crates/cli"]
 
 [workspace.package]
 edition = "2024"

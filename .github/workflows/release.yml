@@ -44,7 +44,7 @@ jobs:
           projectPath: apps/desktop
           args: --target ${{ matrix.target }}
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
-          releaseName: "百密 100pass v__VERSION__"
+          releaseName: "100Pass v__VERSION__"
           releaseDraft: true
           prerelease: true
 

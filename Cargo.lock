@@ -3098,8 +3098,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pass100-cli"
+version = "0.1.4"
+dependencies = [
+ "interprocess",
+ "serde_json",
+ "vault-core",
+]
+
+[[package]]
 name = "pass100-desktop"
-version = "0.1.2"
+version = "0.1.4"
 dependencies = [
  "base64 0.23.1",
  "interprocess",
