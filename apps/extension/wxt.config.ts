@@ -12,7 +12,7 @@ export default defineConfig({
     version: "0.1.8",
     permissions: ["nativeMessaging", "storage", "activeTab", "tabs"],
     action: { default_title: "100Pass" },
-    // Remove before uploading to a store (stores assign their own key).
-    key: DEV_KEY,
+    // Stores refuse a "key" and assign their own ID: `pnpm zip:store` builds without it.
+    ...(process.env.STORE ? {} : { key: DEV_KEY }),
   },
 });

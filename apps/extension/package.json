@@ -8,6 +8,7 @@
     "build": "wxt build",
     "build:edge": "wxt build -b edge",
     "zip": "wxt zip",
+    "zip:store": "STORE=1 wxt zip && mv .output/pass100-extension-$npm_package_version-chrome.zip .output/pass100-extension-$npm_package_version-chrome-store.zip && wxt build",
     "compile": "tsc --noEmit",
     "postinstall": "wxt prepare"
   },
