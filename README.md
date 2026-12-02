@@ -8,6 +8,10 @@
 
 > 当前版本 0.1.0，是开发预览版，还没有经过第三方安全审计。多设备同步还在开发中。
 
+> ✨ 本项目通过 **[Prompt2App](https://prompt2app.dev)** 在线生成：一句话描述想要的软件，AI 自动写出完整工程并打包。想要类似的软件？[一句话生成一个 →](https://prompt2app.dev/create)
+> <br/>
+> Generated online with **[Prompt2App](https://prompt2app.dev)** — describe the app you want in one sentence and AI builds it.
+
 ## 架构
 
 ```
