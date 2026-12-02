@@ -1,7 +1,8 @@
-// Popup: status, logins for the current site (fill / copy), search, password generator.
-// Copying is done by the desktop app, so secrets never pass through the popup.
+// Popup, laid out like 1Password's: search on top, item list on the left (this site's logins first,
+// then everything), the selected item on the right. Secrets never reach the popup: copying is done by
+// the desktop app, and filling goes straight from the desktop app to the page.
 
-type Item = { id: string; title: string; username: string; url?: string | null; has_totp?: boolean };
+type Item = { id: string; title: string; username: string; url?: string | null; kind?: string; has_totp?: boolean };
 type Reply = { ok: boolean; error?: string; [k: string]: any };
 
 const app = document.getElementById("app")!;
@@ -21,52 +22,26 @@ function toast(text: string) {
   setTimeout(() => t.remove(), 1600);
 }
 
-function itemRow(it: Item, canFill: boolean) {
-  const actions: HTMLElement[] = [];
-  if (canFill) {
-    // 登录 = fill and submit in the frame that owns the form; 只填充 = fill only, so the user can check first.
-    // 验证码 = fill only the 2FA code (the 2FA step of a bastion host / two-step login).
-    const buttons = [["只填充", false, "", "login"], ["登录", true, "p", "login"]] as [string, boolean, string, string][];
-    if (it.has_totp) buttons.unshift(["验证码", false, "", "totp"]);
-    for (const [label, submit, cls, mode] of buttons) {
-      actions.push(
-        h("button", {
-          className: cls,
-          textContent: label,
-          title: mode === "totp" ? "填入两步验证码" : "",
-          onclick: async () => {
-            const r = await send({ type: "fill-tab", id: it.id, submit, mode });
-            if (r.ok) window.close();
-            else toast(`${label}失败`);
-          },
-        }),
-      );
-    }
-  }
-  // Search results can't be filled into the page: offer copy there only (the desktop app does the copying).
-  if (!canFill) {
-    for (const [field, label] of [["username", "用户名"], ["password", "密码"]] as const) {
-      actions.push(
-        h("button", {
-          textContent: label,
-          title: `复制${label}`,
-          onclick: async () => {
-            const r = await send({ type: "copy", id: it.id, field });
-            toast(r.ok ? `已复制${label}，30 秒后清除` : "复制失败");
-          },
-        }),
-      );
-    }
-  }
-  return h(
-    "div",
-    { className: "item" },
-    h("div", { className: "txt" }, h("div", { className: "t" }, it.title || "（无标题）"), h("div", { className: "s" }, it.username || it.url || "")),
-    ...actions,
-  );
+/** Letter tile in a colour derived from the title, like the desktop app's avatars. */
+function avatar(it: Item, big = false) {
+  const kindIcon: Record<string, string> = { note: "📝", card: "💳", identity: "🪪" };
+  const icon = it.kind && kindIcon[it.kind];
+  let hue = 0;
+  for (const c of it.title) hue = (hue * 31 + c.charCodeAt(0)) % 360;
+  const letter = icon ?? ([...it.title.trim()][0] ?? "?").toUpperCase();
+  return h("div", { className: `av ${big ? "big" : ""}`, style: icon ? "" : `background:hsl(${hue} 55% 45%)` }, letter);
 }
 
-function generator() {
+function hostOf(url?: string | null) {
+  if (!url) return "";
+  try {
+    return new URL(/^[a-z]+:\/\//i.test(url) ? url : `https://${url}`).host;
+  } catch {
+    return url;
+  }
+}
+
+function generatorPane() {
   const code = h("code", {}, "");
   const regen = async () => {
     const r = await send({ type: "generate" });
@@ -75,22 +50,69 @@ function generator() {
   regen();
   return h(
     "div",
-    { className: "gen" },
-    code,
-    h("button", { textContent: "换", onclick: regen }),
-    h("button", {
-      textContent: "复制",
-      onclick: async () => {
-        await navigator.clipboard.writeText(code.textContent ?? "");
-        toast("已复制");
-      },
-    }),
+    { className: "detail" },
+    h("div", { className: "dhead" }, h("div", { className: "av big gen-av" }, "🔑"), h("h2", {}, "密码生成器")),
+    h("div", { className: "gen" }, code),
+    h(
+      "div",
+      { className: "actions" },
+      h("button", { textContent: "换一个", onclick: regen }),
+      h("button", {
+        className: "p",
+        textContent: "复制",
+        onclick: async () => {
+          await navigator.clipboard.writeText(code.textContent ?? "");
+          toast("已复制");
+        },
+      }),
+    ),
   );
+}
+
+function detailPane(it: Item, onSite: boolean) {
+  const copy = (field: "username" | "password", label: string) => async () => {
+    const r = await send({ type: "copy", id: it.id, field });
+    toast(r.ok ? `已复制${label}，30 秒后清除` : "复制失败");
+  };
+  const fill = (submit: boolean, mode = "login") => async () => {
+    const r = await send({ type: "fill-tab", id: it.id, submit, mode });
+    if (r.ok) window.close();
+    else toast("填充失败");
+  };
+  const top: HTMLElement[] = [];
+  if (onSite) {
+    if (it.has_totp) top.push(h("button", { textContent: "填验证码", onclick: fill(false, "totp") }));
+    top.push(h("button", { textContent: "只填充", onclick: fill(false) }), h("button", { className: "p", textContent: "登录", onclick: fill(true) }));
+  } else if (it.url) {
+    const url = /^[a-z]+:\/\//i.test(it.url) ? it.url : `https://${it.url}`;
+    top.push(h("button", { className: "p outline", textContent: "打开网站", onclick: () => chrome.tabs.create({ url }).then(() => window.close()) }));
+  }
+
+  const rows = h("div", { className: "fields" });
+  if (it.username) {
+    rows.append(
+      h("div", { className: "frow", onclick: copy("username", "用户名"), title: "点击复制" }, h("div", { className: "fl" }, "用户名"), h("div", { className: "fv" }, it.username), h("span", { className: "fc" }, "复制")),
+    );
+  }
+  if (!it.kind || it.kind === "login") {
+    rows.append(
+      h("div", { className: "frow", onclick: copy("password", "密码"), title: "点击复制" }, h("div", { className: "fl" }, "密码"), h("div", { className: "fv mono" }, "••••••••••"), h("span", { className: "fc" }, "复制")),
+    );
+  }
+
+  const pane = h("div", { className: "detail" }, h("div", { className: "dtop" }, ...top), h("div", { className: "dhead" }, avatar(it, true), h("h2", {}, it.title || "（无标题）")));
+  if (rows.childElementCount) pane.append(rows);
+  if (it.url) {
+    pane.append(h("div", { className: "site" }, h("div", { className: "fl" }, "网站"), h("div", { className: "fv link", title: it.url }, it.url)));
+  }
+  if (it.kind && it.kind !== "login") pane.append(h("p", { className: "muted" }, "这类条目请在桌面 App 里查看。"));
+  return pane;
 }
 
 async function render() {
   const st = await send({ type: "status" });
   app.replaceChildren();
+  document.body.classList.remove("wide");
   if (!st.ok) {
     stateEl.textContent = "未连接";
     const notRunning = st.error === "app_not_running";
@@ -119,40 +141,94 @@ async function render() {
     );
     return;
   }
-  stateEl.textContent = "已解锁";
+  stateEl.textContent = "";
+  document.body.classList.add("wide");
 
-  const search = h("input", { placeholder: "搜索全部条目", autofocus: true });
-  const results = h("div");
-  const forSite = h("div");
-  app.append(search, forSite, results, h("h4", {}, "密码生成器"), generator());
+  const search = h("input", { placeholder: "搜索 100Pass", autofocus: true, className: "search" });
+  const genBtn = h("button", { className: "icon-btn", title: "密码生成器", textContent: "🔑" });
+  const list = h("div", { className: "list" });
+  const right = h("div", { className: "right" });
+  app.append(h("div", { className: "bar" }, search, genBtn), h("div", { className: "panes" }, list, right));
 
   const site = await send({ type: "find-tab" });
   const siteItems: Item[] = site.ok ? site.items : [];
-  if (siteItems.length) {
-    forSite.append(h("h4", {}, "当前网站"), ...siteItems.map((i) => itemRow(i, true)));
-  } else {
-    // Nothing for this page (or a browser page like chrome://extensions): show everything instead.
-    const all = await send({ type: "search", query: "" });
-    const allItems: Item[] = all.ok ? all.items : [];
-    forSite.append(
-      h("h4", {}, allItems.length ? "当前网站没有保存的账号 · 全部条目" : "当前网站没有保存的账号"),
-      ...allItems.map((i) => itemRow(i, false)),
+  const siteIds = new Set(siteItems.map((i) => i.id));
+  let selectedId = "";
+
+  const select = (it: Item, row: HTMLElement) => {
+    selectedId = it.id;
+    list.querySelectorAll(".row.sel").forEach((r) => r.classList.remove("sel"));
+    row.classList.add("sel");
+    right.replaceChildren(detailPane(it, siteIds.has(it.id)));
+  };
+  const rowFor = (it: Item) => {
+    const row = h(
+      "div",
+      { className: "row", tabIndex: 0 },
+      avatar(it),
+      h("div", { className: "txt" }, h("div", { className: "t" }, it.title || "（无标题）"), h("div", { className: "s" }, it.username || hostOf(it.url))),
     );
-    if (allItems.length >= 50) forSite.append(h("h4", {}, "只显示前 50 个，输入关键词搜索更多"));
-  }
+    row.addEventListener("click", () => select(it, row));
+    return row;
+  };
+
+  const show = (groups: [string, Item[]][]) => {
+    list.replaceChildren();
+    let first: [Item, HTMLElement] | null = null;
+    for (const [title, items] of groups) {
+      if (!items.length) continue;
+      list.append(h("div", { className: "group" }, title));
+      for (const it of items) {
+        const row = rowFor(it);
+        list.append(row);
+        if (!first || it.id === selectedId) first = [it, row];
+      }
+    }
+    if (first) select(...first);
+    else {
+      list.append(h("div", { className: "empty" }, "没有找到"));
+      right.replaceChildren();
+    }
+  };
+
+  const loadAll = async () => {
+    const all = await send({ type: "search", query: "" });
+    const allItems: Item[] = (all.ok ? all.items : []).filter((i: Item) => !siteIds.has(i.id));
+    show([
+      ["当前网站", siteItems.map((i) => ({ ...i, kind: "login" }))],
+      ["所有条目", allItems],
+    ]);
+  };
+  await loadAll();
+
+  genBtn.addEventListener("click", () => {
+    list.querySelectorAll(".row.sel").forEach((r) => r.classList.remove("sel"));
+    selectedId = "";
+    right.replaceChildren(generatorPane());
+  });
 
   let timer = 0;
   search.addEventListener("input", () => {
     clearTimeout(timer);
     timer = window.setTimeout(async () => {
       const q = search.value.trim();
-      results.replaceChildren();
-      forSite.hidden = q !== "";
-      if (!q) return;
+      if (!q) return loadAll();
       const r = await send({ type: "search", query: q });
-      const items: Item[] = r.ok ? r.items : [];
-      results.append(h("h4", {}, items.length ? "搜索结果" : "没有找到"), ...items.map((i) => itemRow(i, false)));
+      show([["搜索结果", r.ok ? r.items : []]]);
     }, 150);
+  });
+  search.addEventListener("keydown", (e) => {
+    // ↓ / ↑ move through the list, Enter fills (on this site) or copies the password.
+    const rows = [...list.querySelectorAll<HTMLElement>(".row")];
+    const i = rows.findIndex((r) => r.classList.contains("sel"));
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const next = rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
+      next?.click();
+      next?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter") {
+      right.querySelector<HTMLButtonElement>(".dtop button.p")?.click();
+    }
   });
   search.focus();
 }

@@ -423,8 +423,9 @@ async function csdnLikePopupDiv(env) {
   await sw.evaluate(() => chrome.action.openPopup());
   const bcdp = await rawcdp.connect(env.userData);
   await waitFor(async () => (await rawcdp.evalIn(bcdp, "popup.html", "[...document.querySelectorAll('button')].some(b=>b.textContent==='登录')")) === true, 5000);
-  const labels = await rawcdp.evalIn(bcdp, "popup.html", "[...document.querySelectorAll('.item button')].map(b=>b.textContent).join(',')");
-  check("popup: rows on 当前网站 have only 只填充 + 登录 (no copy buttons)", labels === "只填充,登录,只填充,登录", labels);
+  // Two-pane popup: this site's logins come first; the selected one offers 只填充 + 登录 and nothing to copy into the page.
+  const labels = await rawcdp.evalIn(bcdp, "popup.html", "[...document.querySelectorAll('.dtop button')].map(b=>b.textContent).join(',')");
+  check("popup: selected site login offers only 只填充 + 登录", labels === "只填充,登录", labels);
   await rawcdp.evalIn(bcdp, "popup.html", "(() => { [...document.querySelectorAll('button')].find(b=>b.textContent==='登录').click(); return true; })()");
   check("csdn-like div button: login request fired from popup 登录", !!(await waitFor(async () => (await frame.evaluate(() => document.querySelector("#result").textContent)) === "登录请求已发出", 6000)));
   bcdp.close();
@@ -550,7 +551,7 @@ async function bastionSplit(env) {
   await page.close();
 }
 
-// 22e. popup: accounts with 2FA get a 验证码 button that fills only the code.
+// 22e. popup: accounts with 2FA get a 填验证码 button that fills only the code.
 async function bastionPopup(env) {
   const page = await env.context.newPage();
   await page.goto(`${BASTION}?step=2`);
@@ -558,10 +559,19 @@ async function bastionPopup(env) {
   const [sw] = env.context.serviceWorkers();
   await sw.evaluate(() => chrome.action.openPopup());
   const bcdp = await rawcdp.connect(env.userData);
-  await waitFor(async () => (await rawcdp.evalIn(bcdp, "popup.html", "[...document.querySelectorAll('button')].some(b=>b.textContent==='验证码')")) === true, 5000);
-  const labels = await rawcdp.evalIn(bcdp, "popup.html", "[...document.querySelectorAll('.item button')].map(b=>b.textContent).join(',')");
-  check("bastion-popup: 验证码 only on the account with 2FA", labels === "验证码,只填充,登录,只填充,登录", labels);
-  await rawcdp.evalIn(bcdp, "popup.html", "(() => { [...document.querySelectorAll('button')].find(b=>b.textContent==='验证码').click(); return true; })()");
+  await waitFor(async () => (await rawcdp.evalIn(bcdp, "popup.html", "document.querySelectorAll('.row').length >= 2")) === true, 5000);
+  // Click each of this site's two logins and read the actions offered for it.
+  const labels = await rawcdp.evalIn(
+    bcdp,
+    "popup.html",
+    "[0,1].map(i => { document.querySelectorAll('.row')[i].click(); return [...document.querySelectorAll('.dtop button')].map(b=>b.textContent).join(','); }).sort().join(' | ')",
+  );
+  check("bastion-popup: 填验证码 only on the account with 2FA", labels === "只填充,登录 | 填验证码,只填充,登录", labels);
+  await rawcdp.evalIn(
+    bcdp,
+    "popup.html",
+    "(() => { for (const r of [...document.querySelectorAll('.row')].slice(0, 2)) { r.click(); const b = [...document.querySelectorAll('.dtop button')].find(b=>b.textContent==='填验证码'); if (b) { b.click(); return true; } } return false; })()",
+  );
   check("bastion-popup: TOTP filled", !!(await waitFor(async () => (await valueOf(page.mainFrame(), "#otp")) === "613593", 4000)), `got ${await valueOf(page.mainFrame(), "#otp")}`);
   check("bastion-popup: 只填充 mode did not submit", (await page.evaluate(() => document.querySelector("#result").textContent)) === "");
   bcdp.close();

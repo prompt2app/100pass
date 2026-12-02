@@ -192,8 +192,8 @@ fn handle(app: &AppHandle, req: Request) -> Result<Value, String> {
                 .list(&f)
                 .map_err(|e| e.to_string())?
                 .into_iter()
-                .take(50)
-                .map(|i| json!({"id": i.id, "title": i.title, "username": i.subtitle, "url": i.url, "kind": i.kind}))
+                .take(500)
+                .map(|i| json!({"id": i.id, "title": i.title, "username": i.subtitle, "url": i.url, "kind": i.kind, "has_totp": i.has_totp}))
                 .collect();
             Ok(json!({"ok": true, "items": list}))
         }

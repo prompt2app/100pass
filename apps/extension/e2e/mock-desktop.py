@@ -105,7 +105,10 @@ def handle(req):
         log({"cmd": "save", "url": url, "ok": True})
         return {"ok": True, "action": "created", "id": ITEMS[-1]["id"]}
     if cmd == "search":
-        return {"ok": True, "items": []}
+        q = req.get("query", "").strip().lower()
+        hits = [i for i in ITEMS if not q or q in i["title"].lower() or q in i["username"].lower()]
+        return {"ok": True, "items": [{"id": i["id"], "title": i["title"], "username": i["username"],
+                                       "url": i["urls"][0], "kind": i["kind"], "has_totp": bool(i["totp"])} for i in hits]}
     return {"ok": False, "error": "unknown command %s" % cmd}
 
 
