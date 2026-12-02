@@ -98,7 +98,8 @@ impl Vault {
                 item_id TEXT NOT NULL,
                 blob BLOB NOT NULL,
                 saved_at INTEGER NOT NULL);
-             CREATE INDEX IF NOT EXISTS history_item ON history(item_id, seq);",
+             CREATE INDEX IF NOT EXISTS history_item ON history(item_id, seq);
+             CREATE TABLE IF NOT EXISTS local_cache(name TEXT PRIMARY KEY, blob BLOB NOT NULL);",
         )?;
         db.execute(
             "INSERT OR IGNORE INTO meta(key, value) VALUES('schema', ?1)",
@@ -598,6 +599,39 @@ impl Vault {
         Ok(())
     }
 
+    // ---------- local cache (e.g. website icons) ----------
+    // Not synced. Both the key and the value are hidden: the row name is a keyed hash
+    // under the master key and the value is sealed with it, so the cache does not reveal
+    // which sites the user has accounts on.
+
+    fn cache_name(&self, kind: &str, key: &str) -> Result<String> {
+        use hmac::{Hmac, KeyInit, Mac};
+        let mut m = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(self.mk()?.as_bytes())
+            .map_err(|_| Error::Crypto("hmac"))?;
+        m.update(format!("100pass/v1/local-cache|{kind}|{key}").as_bytes());
+        Ok(data_encoding::HEXLOWER.encode(&m.finalize().into_bytes()))
+    }
+
+    /// A value stored with [`Vault::put_local_cache`]; `None` if missing or unreadable.
+    pub fn get_local_cache(&self, kind: &str, key: &str) -> Result<Option<Vec<u8>>> {
+        let name = self.cache_name(kind, key)?;
+        let blob: Option<Vec<u8>> = self
+            .db
+            .query_row("SELECT blob FROM local_cache WHERE name=?1", params![name], |r| r.get(0))
+            .optional()?;
+        Ok(blob.and_then(|b| crypto::open(self.mk().ok()?, &b, name.as_bytes()).ok()))
+    }
+
+    pub fn put_local_cache(&self, kind: &str, key: &str, value: &[u8]) -> Result<()> {
+        let name = self.cache_name(kind, key)?;
+        let blob = crypto::seal(self.mk()?, value, name.as_bytes())?;
+        self.db.execute(
+            "INSERT INTO local_cache(name, blob) VALUES(?1, ?2) ON CONFLICT(name) DO UPDATE SET blob=excluded.blob",
+            params![name, blob],
+        )?;
+        Ok(())
+    }
+
     /// Replace the local account metadata with the copy from the server (signing in on a new computer).
     pub fn adopt_account(&mut self, meta: AccountMeta) -> Result<()> {
         if self.meta.is_some() {
@@ -713,6 +747,28 @@ mod tests {
 
         v.lock();
         assert!(v.get(&id).is_err());
+    }
+
+    #[test]
+    fn local_cache_is_encrypted_and_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.db");
+        let mut v = Vault::open(&path).unwrap();
+        let ak = v.create_account("", "correct horse", KdfParams::insecure_for_tests()).unwrap();
+        assert_eq!(v.get_local_cache("icon", "github.com").unwrap(), None);
+        v.put_local_cache("icon", "github.com", b"icon-bytes-1").unwrap();
+        v.put_local_cache("icon", "github.com", b"icon-bytes-2").unwrap();
+        assert_eq!(v.get_local_cache("icon", "github.com").unwrap().as_deref(), Some(&b"icon-bytes-2"[..]));
+        assert_eq!(v.get_local_cache("icon", "gitlab.com").unwrap(), None);
+        drop(v);
+        let raw = std::fs::read(&path).unwrap();
+        assert!(!raw.windows(10).any(|w| w == b"github.com"), "host name must not be on disk");
+        assert!(!raw.windows(10).any(|w| w == b"icon-bytes"), "value must not be on disk");
+
+        let mut v = Vault::open(&path).unwrap();
+        assert!(matches!(v.get_local_cache("icon", "github.com"), Err(Error::Locked)));
+        v.unlock("correct horse", &ak).unwrap();
+        assert_eq!(v.get_local_cache("icon", "github.com").unwrap().as_deref(), Some(&b"icon-bytes-2"[..]));
     }
 
     #[test]

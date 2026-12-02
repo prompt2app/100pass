@@ -129,6 +129,8 @@ export interface Settings {
   auto_lock_minutes: number;
   lock_on_sleep: boolean;
   lock_on_close: boolean;
+  /** Show website icons for logins. */
+  show_site_icons: boolean;
 }
 
 export const api = {
@@ -138,6 +140,8 @@ export const api = {
   lock: () => invoke<void>("lock"),
   getSettings: () => invoke<Settings>("get_settings"),
   setSettings: (value: Settings) => invoke<void>("set_settings", { value }),
+  /** Website icon for a login URL as a data: URL, or null. */
+  siteIcon: (url: string) => invoke<string | null>("site_icon", { url }),
   list: (filter: ListFilter) => invoke<ItemSummary[]>("list_items", { filter }),
   get: (id: string) => invoke<Item>("get_item", { id }),
   create: (data: ItemData) => invoke<Item>("create_item", { data }),

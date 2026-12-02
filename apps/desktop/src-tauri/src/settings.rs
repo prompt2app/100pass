@@ -18,6 +18,8 @@ pub struct Settings {
     pub lock_on_sleep: bool,
     /// Lock when the main window is closed.
     pub lock_on_close: bool,
+    /// Show website icons for logins (fetched from each item's own site).
+    pub show_site_icons: bool,
 }
 
 impl Default for Settings {
@@ -26,6 +28,7 @@ impl Default for Settings {
             auto_lock_minutes: DEFAULT_AUTO_LOCK_MINUTES,
             lock_on_sleep: true,
             lock_on_close: false,
+            show_site_icons: true,
         }
     }
 }
@@ -83,6 +86,7 @@ mod tests {
             auto_lock_minutes: 0,
             lock_on_sleep: false,
             lock_on_close: true,
+            show_site_icons: false,
         };
         chosen.save(&path).unwrap();
         // Simulate a restart: a fresh load from disk.
@@ -102,6 +106,7 @@ mod tests {
         assert_eq!(s.auto_lock_minutes, DEFAULT_AUTO_LOCK_MINUTES);
         assert!(!s.lock_on_sleep, "valid fields are kept");
         assert!(!s.lock_on_close, "missing fields take defaults");
+        assert!(s.show_site_icons, "older settings files turn site icons on");
 
         std::fs::write(&path, "not json at all").unwrap();
         assert_eq!(Settings::load(&path), Settings::default());

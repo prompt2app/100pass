@@ -2,6 +2,7 @@
 //! only receives what it needs to display, through the commands below.
 
 mod bridge;
+mod favicon;
 mod platform;
 mod settings;
 
@@ -178,6 +179,39 @@ fn set_settings(state: State<Shared>, value: settings::Settings) -> CmdResult<()
         .map_err(|e| format!("保存设置失败：{e}"))?;
     s.settings = value;
     Ok(())
+}
+
+/// Website icon for a login URL as a `data:` URL, or `None` (show the letter avatar).
+#[tauri::command]
+async fn site_icon(state: State<'_, Shared>, url: String) -> CmdResult<Option<String>> {
+    let Some(host) = favicon::icon_host(&url) else { return Ok(None) };
+    let now = vault_core::vault::now_ms();
+    let cached = {
+        let s = state.lock().unwrap();
+        if !s.settings.show_site_icons {
+            return Ok(None);
+        }
+        s.vault
+            .get_local_cache(favicon::CACHE_KIND, &host)
+            .map_err(msg)?
+            .and_then(|b| serde_json::from_slice::<favicon::Cached>(&b).ok())
+    };
+    if let Some(c) = &cached
+        && c.is_fresh(now)
+    {
+        return Ok(c.icon.clone());
+    }
+    let fetched = favicon::fetch(&host).await;
+    // A site that is down now keeps its old icon.
+    let icon = fetched.or_else(|| cached.and_then(|c| c.icon));
+    let entry = favicon::Cached { at: now, icon: icon.clone() };
+    let s = state.lock().unwrap();
+    if s.vault.is_unlocked()
+        && let Ok(bytes) = serde_json::to_vec(&entry)
+    {
+        let _ = s.vault.put_local_cache(favicon::CACHE_KIND, &host, &bytes);
+    }
+    Ok(icon)
 }
 
 #[tauri::command]
@@ -650,6 +684,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            site_icon,
             status,
             create_account,
             unlock,

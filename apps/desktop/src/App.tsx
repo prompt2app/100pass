@@ -1,8 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ImportPanel } from "./ImportPanel";
+import {
+  IconAll,
+  IconCard,
+  IconIdentity,
+  IconKey,
+  IconLock,
+  IconNote,
+  IconSettings,
+  IconShield,
+  IconStar,
+  IconTag,
+  IconTrash,
+} from "./icons";
 import {
   api,
   AuditReport,
@@ -282,6 +295,7 @@ type View =
   | { type: "settings" };
 
 const KINDS: ItemKind[] = ["login", "note", "card", "identity"];
+const kindIcon = { login: IconKey, note: IconNote, card: IconCard, identity: IconIdentity };
 
 function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast; onLocked: () => void }) {
   const [view, setView] = useState<View>({ type: "list", filter: {}, label: "全部条目" });
@@ -308,6 +322,7 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
 
   const lock = useCallback(async () => {
     await api.lock();
+    clearSiteIcons();
     onLocked();
   }, [onLocked]);
 
@@ -342,24 +357,27 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
         <div className="brand">百密</div>
         <nav>
           <button className={isActive("全部条目") ? "active" : ""} onClick={() => go({ type: "list", filter: {}, label: "全部条目" })}>
-            全部条目
+            <span className="nav-label"><IconAll />全部条目</span>
           </button>
           <button
             className={isActive("收藏") ? "active" : ""}
             onClick={() => go({ type: "list", filter: { favorites: true }, label: "收藏" })}
           >
-            ★ 收藏
+            <span className="nav-label"><IconStar />收藏</span>
           </button>
           <div className="nav-title">类型</div>
-          {KINDS.map((k) => (
-            <button
-              key={k}
-              className={isActive(kindLabel[k]) ? "active" : ""}
-              onClick={() => go({ type: "list", filter: { kind: k }, label: kindLabel[k] })}
-            >
-              {kindLabel[k]}
-            </button>
-          ))}
+          {KINDS.map((k) => {
+            const KindIcon = kindIcon[k];
+            return (
+              <button
+                key={k}
+                className={isActive(kindLabel[k]) ? "active" : ""}
+                onClick={() => go({ type: "list", filter: { kind: k }, label: kindLabel[k] })}
+              >
+                <span className="nav-label"><KindIcon />{kindLabel[k]}</span>
+              </button>
+            );
+          })}
           {tags.length > 0 && <div className="nav-title">标签</div>}
           {tags.map(([t, n]) => (
             <button
@@ -367,25 +385,25 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
               className={isActive(`#${t}`) ? "active" : ""}
               onClick={() => go({ type: "list", filter: { tag: t }, label: `#${t}` })}
             >
-              # {t} <span className="count">{n}</span>
+              <span className="nav-label"><IconTag /><span className="nav-text">{t}</span></span> <span className="count">{n}</span>
             </button>
           ))}
           <div className="nav-title">工具</div>
           <button className={view.type === "audit" ? "active" : ""} onClick={() => go({ type: "audit" })}>
-            密码检查
+            <span className="nav-label"><IconShield />密码检查</span>
           </button>
           <button
             className={isActive("回收站") ? "active" : ""}
             onClick={() => go({ type: "list", filter: { trash: true }, label: "回收站" })}
           >
-            回收站
+            <span className="nav-label"><IconTrash />回收站</span>
           </button>
           <button className={view.type === "settings" ? "active" : ""} onClick={() => go({ type: "settings" })}>
-            设置
+            <span className="nav-label"><IconSettings />设置</span>
           </button>
         </nav>
         <button className="lock-btn" onClick={lock} title="锁定（⌘L / Ctrl+L）">
-          🔒 锁定
+          <IconLock /> 锁定
         </button>
       </aside>
 
@@ -428,7 +446,7 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
                     setSelected(i.id);
                   }}
                 >
-                  <Avatar title={i.title} kind={i.kind} />
+                  <Avatar title={i.title} kind={i.kind} url={i.url} />
                   <div className="li-text">
                     <div className="li-title">
                       {i.title || "（无标题）"} {i.favorite && <span className="star">★</span>}
@@ -520,13 +538,65 @@ function NewItemButton({ onPick }: { onPick: (k: ItemKind) => void }) {
   );
 }
 
-function Avatar({ title, kind }: { title: string; kind: ItemKind }) {
-  const icon = { login: "", note: "📝", card: "💳", identity: "🪪" }[kind];
-  const letter = icon || (title.trim()[0] ?? "?").toUpperCase();
+// Website icons, fetched once per URL and kept for this unlocked session. The Rust side
+// caches them inside the encrypted vault, so this only saves round trips.
+const siteIcons = new Map<string, Promise<string | null>>();
+let siteIconEpoch = 0;
+const siteIconListeners = new Set<() => void>();
+function clearSiteIcons() {
+  siteIcons.clear();
+  siteIconEpoch++;
+  siteIconListeners.forEach((f) => f());
+}
+function useSiteIcon(url: string | null | undefined): string | null {
+  const epoch = useSyncExternalStore(
+    (f) => {
+      siteIconListeners.add(f);
+      return () => siteIconListeners.delete(f);
+    },
+    () => siteIconEpoch,
+  );
+  const [icon, setIcon] = useState<{ url: string; src: string | null } | null>(null);
+  useEffect(() => {
+    const u = url?.trim();
+    if (!u) return;
+    let p = siteIcons.get(u);
+    if (!p) {
+      p = api.siteIcon(u).catch(() => null);
+      siteIcons.set(u, p);
+    }
+    let alive = true;
+    p.then((src) => alive && setIcon({ url: u, src }));
+    return () => {
+      alive = false;
+    };
+  }, [url, epoch]);
+  return icon && icon.url === url?.trim() ? icon.src : null;
+}
+
+function Avatar({ title, kind, url }: { title: string; kind: ItemKind; url?: string | null }) {
+  const site = useSiteIcon(kind === "login" ? url : null);
+  const [broken, setBroken] = useState<string | null>(null);
+  if (site && broken !== site) {
+    return (
+      <div className="avatar site">
+        <img src={site} alt="" onError={() => setBroken(site)} />
+      </div>
+    );
+  }
+  if (kind !== "login") {
+    const KindIcon = kindIcon[kind];
+    return (
+      <div className={`avatar kind-${kind}`}>
+        <KindIcon size={18} />
+      </div>
+    );
+  }
+  const letter = (title.trim()[0] ?? "?").toUpperCase();
   let h = 0;
   for (const c of title) h = (h * 31 + c.charCodeAt(0)) % 360;
   return (
-    <div className="avatar" style={{ background: icon ? "var(--bg-3)" : `hsl(${h} 55% 45%)` }}>
+    <div className="avatar" style={{ background: `hsl(${h} 55% 45%)` }}>
       {letter}
     </div>
   );
@@ -639,7 +709,7 @@ function ItemView({
   return (
     <div className="item-view">
       <div className="item-head">
-        <Avatar title={d.title} kind={d.kind} />
+        <Avatar title={d.title} kind={d.kind} url={d.urls[0]} />
         <div>
           <h2>{d.title || "（无标题）"}</h2>
           <div className="muted">{kindLabel[d.kind]}</div>
@@ -1088,6 +1158,37 @@ function autoLockLabel(m: number) {
 }
 const AUTO_LOCK_CHOICES = [1, 5, 10, 15, 30, 60, 120, 240, 480, 1440, 0];
 
+function SiteIconSection({ toast }: { toast: Toast }) {
+  const [prefs, setPrefs] = useState<Settings | null>(null);
+  useEffect(() => {
+    api.getSettings().then(setPrefs).catch(() => undefined);
+  }, []);
+  if (!prefs) return null;
+  const toggle = async (on: boolean) => {
+    // Re-read first so this never overwrites a change made in the auto-lock section.
+    try {
+      const next = { ...(await api.getSettings()), show_site_icons: on };
+      setPrefs(next);
+      await api.setSettings(next);
+      clearSiteIcons();
+    } catch (e) {
+      toast(errText(e), true);
+    }
+  };
+  return (
+    <section>
+      <h3>网站图标</h3>
+      <label className="check">
+        <input type="checkbox" checked={prefs.show_site_icons} onChange={(e) => toggle(e.target.checked)} />
+        登录条目显示网站图标
+      </label>
+      <p className="muted small-text">
+        百密直接向条目里的网址请求图标，不经过任何第三方服务；图标加密保存在保险库里。IP 地址和内网地址不会去取。
+      </p>
+    </section>
+  );
+}
+
 function AutoLockSection({ toast }: { toast: Toast }) {
   const [prefs, setPrefs] = useState<Settings | null>(null);
   useEffect(() => {
@@ -1217,6 +1318,7 @@ function SettingsView({ status, toast, onImported }: { status: Status; toast: To
       </section>
 
       <AutoLockSection toast={toast} />
+      <SiteIconSection toast={toast} />
 
       <section>
         <h3>账户密钥与应急包</h3>
