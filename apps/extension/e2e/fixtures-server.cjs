@@ -235,6 +235,19 @@ btn.addEventListener("click", async function () {
   // Real passport.csdn.net login embedded cross-origin (only used by the optional csdn-real scenario).
   "/csdn-real-embed": () =>
     page("csdn-embed", `<h3>blog host page</h3><div class="overlay" style="top:20px"><iframe id="login" src="https://passport.csdn.net/login" width="460" height="640"></iframe></div>`),
+  // An ordinary (logged-in) page: search box, subscribe box, comment box, a login modal pre-rendered at
+  // opacity 0, and a form parked off-screen. No card may appear until the modal is really opened.
+  "/no-login": () =>
+    page(
+      "no-login",
+      `<h3>blog article</h3>
+<div role="search"><input id="q" name="q" placeholder="claude 封号规则"><button>搜索</button></div>
+<input id="sub" type="email" name="email" placeholder="邮箱订阅"><button>订阅</button>
+<input id="nick" name="nickname" placeholder="昵称"><textarea placeholder="写评论"></textarea><button>发表评论</button>
+<div id="lm" style="opacity:0;transition:opacity .2s"><input id="lu" name="username" placeholder="手机号/邮箱"><input id="lp" type="password" placeholder="密码"><button id="lb">登录</button></div>
+<div style="position:absolute;left:-9999px;top:0"><input name="user"><input type="password" name="pw"><button>登录</button></div>
+<button id="openlm" onclick="document.getElementById('lm').style.opacity='1'">打开登录</button>`
+    ),
   "/done": () => page("done", "<p>submitted</p>"),
 
   // ----- bastion host (jump.bastion.localhost): password step, then a 2FA step in the same page -----

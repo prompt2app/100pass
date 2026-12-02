@@ -271,6 +271,21 @@ async function lateModal(env) {
   await page.close();
 }
 
+// 12b. an ordinary page (search / subscribe / comment boxes, a hidden pre-rendered login modal, an off-screen
+// form) must not get the card; opening the modal must.
+async function noLoginPage(env) {
+  const page = await env.context.newPage();
+  await page.goto(`${env.base}/no-login`);
+  await page.bringToFront();
+  await new Promise((r) => setTimeout(r, 5000));
+  const top = page.mainFrame();
+  check("no-login page: no card for search/subscribe/comment boxes or hidden login forms", (await uiTexts(top, ".card .t")).length === 0);
+  await page.evaluate(() => (document.getElementById("lm").style.opacity = "1"));
+  const shown = await waitFor(async () => (await uiTexts(top, ".card .t")).length > 0, 6000);
+  check("no-login page: card appears once the hidden login modal is shown", !!shown);
+  await page.close();
+}
+
 // 13. two matches: best item on the card, the rest behind 其他账号 ▾.
 async function cardOthers(env) {
   const page = await env.context.newPage();
@@ -578,7 +593,7 @@ async function bastionPopup(env) {
   await page.close();
 }
 
-const ALL = { bastionCard, bastionMenu, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, cardLocked, lateModal, noHammer, saveSpa, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
+const ALL = { bastionCard, bastionMenu, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
 const OPTIONAL = { csdnReal };
 
 (async () => {

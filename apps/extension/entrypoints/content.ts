@@ -64,6 +64,38 @@ function run() {
     return st.visibility !== "hidden" && st.display !== "none" && parseFloat(st.opacity) > 0.1;
   }
 
+  // A frame too small to show a form (tracking / single-sign-on helper iframes).
+  const tinyFrame = () => window !== window.top && (innerWidth < 120 || innerHeight < 80);
+
+  /**
+   * On the page for the user to see, for deciding whether to offer the card: also not hidden by an ancestor
+   * (a pre-rendered login modal at opacity 0), not parked off the page (left: -9999px), not in a tiny frame.
+   * Below the fold still counts: the form is there, just scrolled away.
+   */
+  function shown(el: HTMLElement): boolean {
+    if (!visible(el) || tinyFrame()) return false;
+    const r = el.getBoundingClientRect();
+    if (r.right + scrollX <= 0 || r.bottom + scrollY <= 0) return false;
+    if (typeof el.checkVisibility === "function" && !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
+    return true;
+  }
+
+  // Search, comment and subscribe boxes are not usernames.
+  const NOT_USER = /search|搜索|query|keyword|关键词|comment|评论|subscribe|订阅|newsletter/i;
+  const STRONG_USER = /user|login|account|账号|帐号|用户名|邮箱|手机号|e-?mail/i;
+  /**
+   * A username box shown without a password box (step one of a two-step login). Stricter than
+   * looksLikeUsername, because a stray text box must not make the card pop up on an ordinary page:
+   * it must say it is a username, and sit next to a log-in / next button.
+   */
+  function usernameStep(i: HTMLInputElement): boolean {
+    if (!shown(i) || !looksLikeUsername(i) || isOtpField(i) || i.type === "search") return false;
+    const a = `${attrs(i)} ${i.getAttribute("role") ?? ""} ${i.className}`;
+    if (NOT_USER.test(a) || i.closest("[role=search], search")) return false;
+    if (!(i.autocomplete === "username" || i.autocomplete === "email" || STRONG_USER.test(attrs(i)))) return false;
+    return findActionButton(i, LOGIN_RE, false) != null;
+  }
+
   const isTextLike = (i: HTMLInputElement) => ["text", "email", "tel", ""].includes(i.type) && !i.readOnly && !i.disabled;
 
   function attrs(i: HTMLInputElement) {
@@ -142,7 +174,7 @@ function run() {
 
   /** Does this frame currently show anything we could fill a login into? */
   function hasLoginField(): boolean {
-    return passwordFields().length > 0 || otpFields().length > 0 || [...document.querySelectorAll<HTMLInputElement>("input")].some((i) => visible(i) && looksLikeUsername(i) && !isOtpField(i));
+    return passwordFields().length > 0 || otpFields().length > 0 || [...document.querySelectorAll<HTMLInputElement>("input")].some(usernameStep);
   }
 
   /** The 2FA step: a 2FA box is on screen and no password box (the password was entered on the step before). */
@@ -394,8 +426,11 @@ function run() {
   let reportTimer = 0;
   let lastSig = "";
   function loginSignature(): string {
+    const pw = passwordFields().filter(shown);
+    const otp = otpFields().filter(shown);
+    // A username box alone counts only as a real first login step; next to a password box any counts.
     return [...document.querySelectorAll<HTMLInputElement>("input")]
-      .filter((i) => visible(i) && (i.type === "password" || looksLikeUsername(i) || isOtpField(i)))
+      .filter((i) => pw.includes(i) || otp.includes(i) || (shown(i) && looksLikeUsername(i) && !isOtpField(i) && (pw.length > 0 || usernameStep(i))))
       .map((i) => `${i.type}:${i.name}:${i.id}:${isOtpField(i) ? "otp" : ""}`)
       .join("|");
   }
@@ -411,6 +446,8 @@ function run() {
     reportTimer = window.setTimeout(reportLogin, 400);
   }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["style", "class", "hidden"] });
   reportTimer = window.setTimeout(reportLogin, 400);
+  // A modal that fades in (opacity transition) changes no DOM after it is inserted: look again shortly after.
+  for (const ms of [1500, 4000]) window.setTimeout(reportLogin, ms);
 
   // ---------- floating card (top frame only) ----------
 
