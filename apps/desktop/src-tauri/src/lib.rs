@@ -785,6 +785,7 @@ pub fn run() {
             }));
             spawn_auto_lock(app.handle().clone());
             bridge::spawn(app.handle().clone());
+            std::thread::spawn(bridge::refresh_installed_manifests);
             setup_tray(app.handle())?;
             let tray_on = app.state::<Shared>().lock().unwrap().settings.show_tray_icon;
             apply_tray_icon(app.handle(), tray_on);

@@ -21,9 +21,12 @@ use vault_core::url::{host_of, match_score};
 
 use crate::Shared;
 
-/// Extension IDs allowed to talk to the app. The dev ID comes from the fixed key in
-/// apps/extension/.keys; store IDs are added when the extension is published.
-pub const ALLOWED_EXTENSION_IDS: &[&str] = &["ihaebfmobnipfhaioohlaajnlmbloajm"];
+/// Extension IDs allowed to talk to the app: the dev / zip-install ID (fixed by the key in
+/// apps/extension/wxt.config.ts) and the Chrome Web Store ID.
+pub const ALLOWED_EXTENSION_IDS: &[&str] = &[
+    "ihaebfmobnipfhaioohlaajnlmbloajm", // zip from the official site, development
+    "cnnjolcbdepjehaiciibmafdmdhoegce", // Chrome Web Store
+];
 
 pub fn allowed_origins() -> Vec<String> {
     ALLOWED_EXTENSION_IDS.iter().map(|id| format!("chrome-extension://{id}/")).collect()
@@ -324,6 +327,34 @@ fn manifest_json(host: &std::path::Path) -> String {
     .unwrap()
 }
 
+/// At startup: rewrite native-host manifests that were installed by an older version, so a newly
+/// allowed extension ID (e.g. the store build) works after an update without clicking 安装 again.
+/// Only touches manifests that already exist; never registers browsers on its own.
+pub fn refresh_installed_manifests() {
+    let Ok(host) = host_binary() else { return };
+    let manifest = manifest_json(&host);
+    let file = format!("{}.json", vault_core::ipc::NATIVE_HOST_NAME);
+    let mut paths: Vec<std::path::PathBuf> = vec![];
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        let base = std::path::PathBuf::from(home).join("Library/Application Support");
+        for dir in ["Google/Chrome", "Microsoft Edge", "BraveSoftware/Brave-Browser", "Chromium"] {
+            paths.push(base.join(dir).join("NativeMessagingHosts").join(&file));
+        }
+    }
+    #[cfg(windows)]
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        paths.push(std::path::PathBuf::from(appdata).join(vault_core::ipc::APP_ID).join(&file));
+    }
+    for p in paths {
+        if let Ok(old) = std::fs::read_to_string(&p) {
+            if old != manifest {
+                let _ = std::fs::write(&p, &manifest);
+            }
+        }
+    }
+}
+
 /// Register the native host for Chrome, Edge, Brave and Chromium. Returns the browsers configured.
 pub fn install_native_host() -> Result<Vec<String>, String> {
     let host = host_binary()?;
@@ -379,4 +410,17 @@ pub fn install_native_host() -> Result<Vec<String>, String> {
         return Err("没有找到 Chrome / Edge 浏览器".into());
     }
     Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_allows_zip_and_store_builds() {
+        let m: serde_json::Value = serde_json::from_str(&manifest_json(std::path::Path::new("/x/pass100-native-host"))).unwrap();
+        let o: Vec<&str> = m["allowed_origins"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+        assert!(o.contains(&"chrome-extension://ihaebfmobnipfhaioohlaajnlmbloajm/"));
+        assert!(o.contains(&"chrome-extension://cnnjolcbdepjehaiciibmafdmdhoegce/"));
+    }
 }
