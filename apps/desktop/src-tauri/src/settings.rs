@@ -20,6 +20,8 @@ pub struct Settings {
     pub lock_on_close: bool,
     /// Show website icons for logins (fetched from each item's own site).
     pub show_site_icons: bool,
+    /// macOS: show the icon in the Dock. Off = run from the menu bar only.
+    pub show_dock_icon: bool,
 }
 
 impl Default for Settings {
@@ -29,6 +31,7 @@ impl Default for Settings {
             lock_on_sleep: true,
             lock_on_close: false,
             show_site_icons: true,
+            show_dock_icon: true,
         }
     }
 }
@@ -87,6 +90,7 @@ mod tests {
             lock_on_sleep: false,
             lock_on_close: true,
             show_site_icons: false,
+            show_dock_icon: false,
         };
         chosen.save(&path).unwrap();
         // Simulate a restart: a fresh load from disk.
@@ -107,6 +111,7 @@ mod tests {
         assert!(!s.lock_on_sleep, "valid fields are kept");
         assert!(!s.lock_on_close, "missing fields take defaults");
         assert!(s.show_site_icons, "older settings files turn site icons on");
+        assert!(s.show_dock_icon, "older settings files keep the Dock icon");
 
         std::fs::write(&path, "not json at all").unwrap();
         assert_eq!(Settings::load(&path), Settings::default());

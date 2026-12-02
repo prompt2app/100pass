@@ -6,17 +6,12 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ImportPanel } from "./ImportPanel";
 import {
   CardArt,
-  IconAll,
   IconCard,
   IconIdentity,
   IconKey,
   IconLock,
   IconNote,
-  IconSettings,
-  IconShield,
-  IconStar,
-  IconTag,
-  IconTrash,
+  NavIcon,
 } from "./icons";
 import {
   api,
@@ -359,24 +354,23 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
         <div className="brand">100Pass<span className="brand-zh">百密</span></div>
         <nav>
           <button className={isActive("全部条目") ? "active" : ""} onClick={() => go({ type: "list", filter: {}, label: "全部条目" })}>
-            <span className="nav-label"><IconAll className="c-all" />全部条目</span>
+            <span className="nav-label"><NavIcon name="all" />全部条目</span>
           </button>
           <button
             className={isActive("收藏") ? "active" : ""}
             onClick={() => go({ type: "list", filter: { favorites: true }, label: "收藏" })}
           >
-            <span className="nav-label"><IconStar className="c-star" />收藏</span>
+            <span className="nav-label"><NavIcon name="star" />收藏</span>
           </button>
           <div className="nav-title">类型</div>
           {KINDS.map((k) => {
-            const KindIcon = kindIcon[k];
             return (
               <button
                 key={k}
                 className={isActive(kindLabel[k]) ? "active" : ""}
                 onClick={() => go({ type: "list", filter: { kind: k }, label: kindLabel[k] })}
               >
-                <span className="nav-label"><KindIcon className={`c-${k}`} />{kindLabel[k]}</span>
+                <span className="nav-label"><NavIcon name={k} />{kindLabel[k]}</span>
               </button>
             );
           })}
@@ -387,21 +381,21 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
               className={isActive(`#${t}`) ? "active" : ""}
               onClick={() => go({ type: "list", filter: { tag: t }, label: `#${t}` })}
             >
-              <span className="nav-label"><IconTag className="c-tag" /><span className="nav-text">{t}</span></span> <span className="count">{n}</span>
+              <span className="nav-label"><NavIcon name="tag" /><span className="nav-text">{t}</span></span> <span className="count">{n}</span>
             </button>
           ))}
           <div className="nav-title">工具</div>
           <button className={view.type === "audit" ? "active" : ""} onClick={() => go({ type: "audit" })}>
-            <span className="nav-label"><IconShield className="c-audit" />密码检查</span>
+            <span className="nav-label"><NavIcon name="audit" />密码检查</span>
           </button>
           <button
             className={isActive("回收站") ? "active" : ""}
             onClick={() => go({ type: "list", filter: { trash: true }, label: "回收站" })}
           >
-            <span className="nav-label"><IconTrash className="c-trash" />回收站</span>
+            <span className="nav-label"><NavIcon name="trash" />回收站</span>
           </button>
           <button className={view.type === "settings" ? "active" : ""} onClick={() => go({ type: "settings" })}>
-            <span className="nav-label"><IconSettings className="c-settings" />设置</span>
+            <span className="nav-label"><NavIcon name="settings" />设置</span>
           </button>
         </nav>
         <button className="lock-btn" onClick={lock} title="锁定（⌘L / Ctrl+L）">
@@ -1247,6 +1241,55 @@ function CliSection({ toast }: { toast: Toast }) {
   );
 }
 
+const IS_MAC = navigator.userAgent.includes("Mac");
+
+function StartupSection({ toast }: { toast: Toast }) {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [dock, setDock] = useState<boolean | null>(null);
+  useEffect(() => {
+    api.autostartEnabled().then(setOn).catch(() => setOn(false));
+    api.getSettings().then((s) => setDock(s.show_dock_icon)).catch(() => setDock(true));
+  }, []);
+  if (on === null) return null;
+  const toggleDock = async (show: boolean) => {
+    setDock(show);
+    try {
+      // Re-read first so this never overwrites a change made in another section.
+      await api.setSettings({ ...(await api.getSettings()), show_dock_icon: show });
+    } catch (e) {
+      toast(errText(e), true);
+    }
+  };
+  const toggle = async (next: boolean) => {
+    setOn(next);
+    try {
+      await api.setAutostart(next);
+    } catch (e) {
+      toast(errText(e), true);
+      api.autostartEnabled().then(setOn).catch(() => undefined);
+    }
+  };
+  return (
+    <section>
+      <h3>启动</h3>
+      <label className="check">
+        <input type="checkbox" checked={on} onChange={(e) => toggle(e.target.checked)} />
+        登录时启动
+      </label>
+      <p className="muted small-text">开机登录后自动在{IS_MAC ? "菜单栏" : "任务栏通知区域"}运行，不弹出窗口，浏览器插件随时可用。保险库仍是锁定状态，要输入主密码才能用。</p>
+      {IS_MAC && dock !== null && (
+        <>
+          <label className="check">
+            <input type="checkbox" checked={dock} onChange={(e) => toggleDock(e.target.checked)} />
+            在程序坞中显示图标
+          </label>
+          <p className="muted small-text">关掉后 100Pass 只在后台运行，从菜单栏的锁形图标打开窗口。</p>
+        </>
+      )}
+    </section>
+  );
+}
+
 function SiteIconSection({ toast }: { toast: Toast }) {
   const [prefs, setPrefs] = useState<Settings | null>(null);
   useEffect(() => {
@@ -1412,6 +1455,7 @@ function SettingsView({ status, toast, onImported }: { status: Status; toast: To
         </div>
       </section>
 
+      <StartupSection toast={toast} />
       <AutoLockSection toast={toast} />
       <SiteIconSection toast={toast} />
 

@@ -198,3 +198,102 @@ export function CardArt({ brand, size = 32 }: { brand?: string | null; size?: nu
       );
   }
 }
+
+// Sidebar icons: small filled, multi-colour glyphs (each entry has its own palette), drawn for
+// 100Pass in the spirit of macOS sidebar icons. 20×20 viewBox.
+export type NavIconName = "all" | "star" | "login" | "note" | "card" | "identity" | "tag" | "audit" | "trash" | "settings";
+
+export function NavIcon({ name, size = 18 }: { name: NavIconName; size?: number }) {
+  const svg = (children: ReactNode) => (
+    <svg className="nav-icon" width={size} height={size} viewBox="0 0 20 20" aria-hidden="true">
+      {children}
+    </svg>
+  );
+  switch (name) {
+    case "all": // a tray with a stack of items
+      return svg(
+        <>
+          <rect x="2" y="3" width="16" height="14" rx="3" fill="#9AA6B8" />
+          <rect x="2" y="7" width="16" height="2.6" fill="#5E6B80" />
+          <path d="M6 12.4h8" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" />
+        </>,
+      );
+    case "star":
+      return svg(
+        <path
+          d="M10 1.9l2.45 5 5.5.8-3.98 3.88.94 5.48L10 14.47l-4.91 2.59.94-5.48L2.05 7.7l5.5-.8z"
+          fill="#F08A1C"
+          stroke="#F08A1C"
+          strokeWidth="1"
+          strokeLinejoin="round"
+        />,
+      );
+    case "login": // keyhole tile
+      return svg(
+        <>
+          <rect x="2" y="2" width="16" height="16" rx="4" fill="#38C6CF" />
+          <circle cx="10" cy="8.3" r="2.6" fill="#0E3B4C" />
+          <path d="M8.9 9.6h2.2l.5 4.9H8.4z" fill="#0E3B4C" />
+        </>,
+      );
+    case "note": // ruled notepad
+      return svg(
+        <>
+          <rect x="3.5" y="2" width="13" height="16" rx="2.6" fill="#FFB020" />
+          <rect x="3.5" y="2" width="13" height="3.4" rx="1.6" fill="#E88A00" />
+          <path d="M6.5 8.6h7M6.5 11.4h7M6.5 14.2h4.5" stroke="#fff" strokeWidth="1.4" strokeLinecap="round" />
+        </>,
+      );
+    case "card":
+      return svg(
+        <>
+          <rect x="1.5" y="4" width="17" height="12.5" rx="2.6" fill="#4FB3F6" />
+          <rect x="1.5" y="6.8" width="17" height="2.6" fill="#1565C0" />
+          <rect x="12.4" y="12" width="3.6" height="1.8" rx=".9" fill="#fff" />
+        </>,
+      );
+    case "identity": // badge with a clip
+      return svg(
+        <>
+          <rect x="8" y="1.5" width="4" height="4" rx="1.4" fill="#2E9E6A" />
+          <rect x="2" y="4.2" width="16" height="12.8" rx="3" fill="#5CD69B" />
+          <circle cx="7" cy="9.6" r="2" fill="#17442F" />
+          <path d="M4.3 14.2c.5-1.4 1.5-2.1 2.7-2.1s2.2.7 2.7 2.1z" fill="#17442F" />
+          <path d="M11.6 9.4h3.6M11.6 12.4h2.6" stroke="#17442F" strokeWidth="1.4" strokeLinecap="round" />
+        </>,
+      );
+    case "tag":
+      return svg(
+        <>
+          <path d="M2.5 4.2A1.7 1.7 0 0 1 4.2 2.5h5.2c.45 0 .88.18 1.2.5l6.4 6.4a1.7 1.7 0 0 1 0 2.4l-5.2 5.2a1.7 1.7 0 0 1-2.4 0L3 10.6a1.7 1.7 0 0 1-.5-1.2z" fill="#9B7BE8" />
+          <circle cx="6.6" cy="6.6" r="1.6" fill="#fff" />
+        </>,
+      );
+    case "audit": // shield with a check
+      return svg(
+        <>
+          <path d="M10 1.8l6.8 2.7v5c0 4.2-2.9 7.5-6.8 8.7-3.9-1.2-6.8-4.5-6.8-8.7v-5z" fill="#34A867" />
+          <path d="M6.7 10.1l2.2 2.2 4.4-4.5" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </>,
+      );
+    case "trash":
+      return svg(
+        <>
+          <rect x="2.8" y="4" width="14.4" height="2.6" rx="1.3" fill="#C9473F" />
+          <rect x="7.6" y="2" width="4.8" height="2.6" rx="1" fill="#C9473F" />
+          <path d="M4.3 7.4h11.4l-.9 9.1a1.7 1.7 0 0 1-1.7 1.5H6.9a1.7 1.7 0 0 1-1.7-1.5z" fill="#F0645B" />
+          <path d="M8.2 10v5M11.8 10v5" stroke="#fff" strokeWidth="1.4" strokeLinecap="round" />
+        </>,
+      );
+    case "settings": // gear
+      return svg(
+        <>
+          <path
+            d="M8.6 1.8h2.8l.45 2.1 1.3.55 1.8-1.18 1.98 1.98-1.18 1.8.55 1.3 2.1.45v2.8l-2.1.45-.55 1.3 1.18 1.8-1.98 1.98-1.8-1.18-1.3.55-.45 2.1H8.6l-.45-2.1-1.3-.55-1.8 1.18-1.98-1.98 1.18-1.8-.55-1.3-2.1-.45V8.6l2.1-.45.55-1.3-1.18-1.8 1.98-1.98 1.8 1.18 1.3-.55z"
+            fill="#8A94A6"
+          />
+          <circle cx="10" cy="10" r="2.7" fill="#fff" />
+        </>,
+      );
+  }
+}

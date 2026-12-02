@@ -312,21 +312,9 @@ label.slider input {
   gap: 9px;
   min-width: 0;
 }
-.nav-label .icon {
+.nav-label .nav-icon {
   flex: none;
-  color: var(--text-2);
 }
-/* Each sidebar entry has its own colour, matching the item avatars. */
-.nav-label .icon.c-all { color: #2f6fed; }
-.nav-label .icon.c-star { color: #f5a623; fill: #f5a623; }
-.nav-label .icon.c-login { color: #7a5af8; }
-.nav-label .icon.c-note { color: #e8a33d; }
-.nav-label .icon.c-card { color: #4f7cff; }
-.nav-label .icon.c-identity { color: #2fa588; }
-.nav-label .icon.c-tag { color: #8e6cd8; }
-.nav-label .icon.c-audit { color: #2e9e5b; }
-.nav-label .icon.c-trash { color: #e5484d; }
-.nav-label .icon.c-settings { color: #7d8794; }
 .nav-text {
   overflow: hidden;
   text-overflow: ellipsis;

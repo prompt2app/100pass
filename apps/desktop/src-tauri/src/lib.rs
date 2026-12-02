@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use vault_core::audit::{self, AuditReport};
 use vault_core::generator::{self, PasswordOptions};
@@ -179,7 +180,7 @@ fn get_settings(state: State<Shared>) -> settings::Settings {
 
 /// Validates, applies and saves the preferences. Rejected values are not partially applied.
 #[tauri::command]
-fn set_settings(state: State<Shared>, value: settings::Settings) -> CmdResult<()> {
+fn set_settings(app: AppHandle, state: State<Shared>, value: settings::Settings) -> CmdResult<()> {
     if !settings::AUTO_LOCK_CHOICES.contains(&value.auto_lock_minutes) {
         return Err("不支持的自动锁定时间".into());
     }
@@ -187,8 +188,26 @@ fn set_settings(state: State<Shared>, value: settings::Settings) -> CmdResult<()
     value
         .save(&s.settings_path)
         .map_err(|e| format!("保存设置失败：{e}"))?;
+    let dock = value.show_dock_icon;
+    let dock_changed = s.settings.show_dock_icon != dock;
     s.settings = value;
+    drop(s);
+    if dock_changed {
+        apply_dock_icon(&app, dock);
+        // Changing the policy can push the window behind other apps; keep it in front.
+        show_main_window(&app);
+    }
     Ok(())
+}
+
+/// macOS: Dock icon on (regular app) or off (menu-bar only). Other systems: nothing to do.
+#[allow(unused_variables)]
+fn apply_dock_icon(app: &AppHandle, show: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        let policy = if show { tauri::ActivationPolicy::Regular } else { tauri::ActivationPolicy::Accessory };
+        let _ = app.set_activation_policy(policy);
+    }
 }
 
 /// Website icon for a login URL as a `data:` URL, or `None` (show the letter avatar).
@@ -563,6 +582,21 @@ async fn install_cli() -> CmdResult<String> {
     cli::install()
 }
 
+/// Passed on the command line when the system starts 100Pass at login: start in the tray only.
+const AUTOSTART_ARG: &str = "--autostart";
+
+#[tauri::command]
+fn autostart_enabled(app: AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, on: bool) -> CmdResult<()> {
+    let launcher = app.autolaunch();
+    let r = if on { launcher.enable() } else { launcher.disable() };
+    r.map_err(|e| format!("设置登录时启动失败：{e}"))
+}
+
 #[tauri::command]
 fn save_text_file(path: String, text: String) -> CmdResult<()> {
     std::fs::write(&path, text).map_err(|e| format!("写不了文件：{e}"))
@@ -674,6 +708,10 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![AUTOSTART_ARG]),
+        ))
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 // Hide instead of quitting: the vault stays unlocked until the auto-lock rules fire.
@@ -692,6 +730,7 @@ pub fn run() {
             let vault = Vault::open(dir.join("vault.db"))?;
             let settings_path = settings::Settings::path_in(&dir);
             let settings = settings::Settings::load(&settings_path);
+            apply_dock_icon(app.handle(), settings.show_dock_icon);
             app.manage::<Shared>(Mutex::new(AppState {
                 vault,
                 account_key: None,
@@ -704,6 +743,12 @@ pub fn run() {
             spawn_auto_lock(app.handle().clone());
             bridge::spawn(app.handle().clone());
             setup_tray(app.handle())?;
+            // Started by the system at login: stay in the menu bar / notification area.
+            if std::env::args().any(|a| a == AUTOSTART_ARG) {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -741,6 +786,8 @@ pub fn run() {
             install_browser_integration,
             cli_installed,
             install_cli,
+            autostart_enabled,
+            set_autostart,
         ])
         .build(tauri::generate_context!())
         .expect("error while building 100pass");

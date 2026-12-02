@@ -133,6 +133,7 @@ export interface Settings {
   lock_on_close: boolean;
   /** Show website icons for logins. */
   show_site_icons: boolean;
+  show_dock_icon: boolean;
 }
 
 export const api = {
@@ -171,6 +172,8 @@ export const api = {
   installBrowserIntegration: () => invoke<string[]>("install_browser_integration"),
   cliInstalled: () => invoke<string | null>("cli_installed"),
   installCli: () => invoke<string>("install_cli"),
+  autostartEnabled: () => invoke<boolean>("autostart_enabled"),
+  setAutostart: (on: boolean) => invoke<void>("set_autostart", { on }),
 };
 
 export const emptyItem = (kind: ItemKind = "login"): ItemData => ({
