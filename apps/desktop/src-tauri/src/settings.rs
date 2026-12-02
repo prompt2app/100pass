@@ -22,6 +22,10 @@ pub struct Settings {
     pub show_site_icons: bool,
     /// macOS: show the icon in the Dock. Off = run from the menu bar only.
     pub show_dock_icon: bool,
+    /// Show the menu-bar (macOS) / notification-area (Windows) icon.
+    pub show_tray_icon: bool,
+    /// Look for a new version twice a day (one GET of a public file on the official site).
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -32,6 +36,8 @@ impl Default for Settings {
             lock_on_close: false,
             show_site_icons: true,
             show_dock_icon: true,
+            show_tray_icon: true,
+            check_updates: true,
         }
     }
 }
@@ -91,6 +97,8 @@ mod tests {
             lock_on_close: true,
             show_site_icons: false,
             show_dock_icon: false,
+            show_tray_icon: false,
+            check_updates: false,
         };
         chosen.save(&path).unwrap();
         // Simulate a restart: a fresh load from disk.
@@ -112,6 +120,7 @@ mod tests {
         assert!(!s.lock_on_close, "missing fields take defaults");
         assert!(s.show_site_icons, "older settings files turn site icons on");
         assert!(s.show_dock_icon, "older settings files keep the Dock icon");
+        assert!(s.show_tray_icon && s.check_updates);
 
         std::fs::write(&path, "not json at all").unwrap();
         assert_eq!(Settings::load(&path), Settings::default());

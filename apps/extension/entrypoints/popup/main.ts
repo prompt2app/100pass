@@ -109,10 +109,31 @@ function detailPane(it: Item, onSite: boolean) {
   return pane;
 }
 
+/** "0.1.10" > "0.1.9", numerically. */
+function newer(a: string, b: string) {
+  const x = a.split(".").map((n) => parseInt(n, 10) || 0);
+  const y = b.split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+}
+
+/** The desktop app learns the newest extension version from the official site; suggest updating. */
+function updateNotice(latest?: string | null) {
+  const mine = chrome.runtime.getManifest().version;
+  if (!latest || !newer(latest, mine)) return null;
+  return h(
+    "div",
+    { className: "update" },
+    `插件有新版本 ${latest}（当前 ${mine}）`,
+    h("a", { href: "#", textContent: "下载", onclick: (e: Event) => { e.preventDefault(); chrome.tabs.create({ url: "https://prompt2app.dev/apps/100pass/" }).then(() => window.close()); } }),
+  );
+}
+
 async function render() {
   const st = await send({ type: "status" });
   app.replaceChildren();
   document.body.classList.remove("wide");
+  const notice = st.ok ? updateNotice(st.latest_extension) : null;
   if (!st.ok) {
     stateEl.textContent = "未连接";
     const notRunning = st.error === "app_not_running";
@@ -134,6 +155,7 @@ async function render() {
     return;
   }
   if (!st.unlocked) {
+    if (notice) app.append(notice);
     stateEl.textContent = "🔒 已锁定";
     app.append(
       h("p", { className: "msg" }, "100Pass 已锁定。请在桌面 App 里输入主密码解锁。"),
@@ -148,6 +170,7 @@ async function render() {
   const genBtn = h("button", { className: "icon-btn", title: "密码生成器", textContent: "🔑" });
   const list = h("div", { className: "list" });
   const right = h("div", { className: "right" });
+  if (notice) app.append(notice);
   app.append(h("div", { className: "bar" }, search, genBtn), h("div", { className: "panes" }, list, right));
 
   const site = await send({ type: "find-tab" });

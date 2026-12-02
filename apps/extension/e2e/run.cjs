@@ -149,6 +149,8 @@ async function popupFill(env) {
   const popupReady = await waitFor(async () => (await rawcdp.evalIn(bcdp, "popup.html", "document.readyState")) === "complete", 5000);
   check("popup: popup opened", !!popupReady);
   await waitFor(async () => (await rawcdp.evalIn(bcdp, "popup.html", "[...document.querySelectorAll('button')].some(b=>b.textContent==='登录')")) === true, 5000);
+  const notice = await rawcdp.evalIn(bcdp, "popup.html", "document.querySelector('.update')?.textContent ?? ''");
+  check("popup: newer extension version announced", String(notice).includes("插件有新版本 99.0.0"), String(notice));
   const hasOnly = await rawcdp.evalIn(bcdp, "popup.html", "[...document.querySelectorAll('button')].some(b=>b.textContent==='只填充')");
   check("popup: 只填充 offered next to 登录", hasOnly === true);
   const clicked = await rawcdp.evalIn(

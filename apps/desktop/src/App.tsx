@@ -25,11 +25,13 @@ import {
   ItemKind,
   ItemSummary,
   kindLabel,
+  Latest,
   ListFilter,
   PasswordOptions,
   Settings,
   Status,
   TotpCode,
+  UpdateState,
 } from "./api";
 
 // ---------- small helpers ----------
@@ -398,6 +400,7 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
             <span className="nav-label"><NavIcon name="settings" />设置</span>
           </button>
         </nav>
+        <UpdateBanner />
         <button className="lock-btn" onClick={lock} title="锁定（⌘L / Ctrl+L）">
           <IconLock /> 锁定
         </button>
@@ -1243,19 +1246,94 @@ function CliSection({ toast }: { toast: Toast }) {
 
 const IS_MAC = navigator.userAgent.includes("Mac");
 
+/** Sidebar notice when the official site lists a newer version. Hidden for this version once closed. */
+function UpdateBanner() {
+  const [u, setU] = useState<Latest | null>(null);
+  useEffect(() => {
+    api.getUpdate().then((s) => s.available && setU(s.latest)).catch(() => undefined);
+    const un = listen<Latest>("update-available", (e) => setU(e.payload));
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
+  if (!u || localStorage.getItem("update-dismissed") === u.version) return null;
+  return (
+    <div className="update-banner">
+      <button className="x" title="这个版本不再提醒" onClick={() => { localStorage.setItem("update-dismissed", u.version); setU(null); }}>
+        ×
+      </button>
+      <b>新版本 {u.version}</b>
+      {u.notes.length > 0 && <ul>{u.notes.slice(0, 3).map((n) => <li key={n}>{n}</li>)}</ul>}
+      <button className="primary small" onClick={() => openUrl(u.url)}>去下载</button>
+    </div>
+  );
+}
+
+function UpdateSection({ toast }: { toast: Toast }) {
+  const [prefs, setPrefs] = useState<Settings | null>(null);
+  const [st, setSt] = useState<UpdateState | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.getSettings().then(setPrefs).catch(() => undefined);
+    api.getUpdate().then(setSt).catch(() => undefined);
+  }, []);
+  if (!prefs) return null;
+  const toggle = async (on: boolean) => {
+    try {
+      const next = { ...(await api.getSettings()), check_updates: on };
+      setPrefs(next);
+      await api.setSettings(next);
+    } catch (e) {
+      toast(errText(e), true);
+    }
+  };
+  const checkNow = async () => {
+    setBusy(true);
+    try {
+      const r = await api.checkUpdate();
+      setSt(r);
+      if (r.available && r.latest) localStorage.removeItem("update-dismissed");
+      toast(r.available && r.latest ? `有新版本 ${r.latest.version}` : "已是最新版本");
+    } catch (e) {
+      toast(errText(e), true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section>
+      <h3>更新</h3>
+      <label className="check">
+        <input type="checkbox" checked={prefs.check_updates} onChange={(e) => toggle(e.target.checked)} />
+        有新版本时提醒我
+      </label>
+      <div className="row">
+        <button className="small" disabled={busy} onClick={checkNow}>{busy ? "正在检查…" : "现在检查"}</button>
+        {st?.available && st.latest && (
+          <button className="small primary" onClick={() => openUrl(st.latest!.url)}>下载 {st.latest.version}</button>
+        )}
+      </div>
+      <p className="muted small-text">
+        每天两次读取官网上的版本号文件（prompt2app.dev），不发送任何账号或保险库信息。发现新版本时在侧边栏提醒，安装由你自己下载完成。
+      </p>
+    </section>
+  );
+}
+
 function StartupSection({ toast }: { toast: Toast }) {
   const [on, setOn] = useState<boolean | null>(null);
-  const [dock, setDock] = useState<boolean | null>(null);
+  const [icons, setIcons] = useState<{ dock: boolean; tray: boolean } | null>(null);
   useEffect(() => {
     api.autostartEnabled().then(setOn).catch(() => setOn(false));
-    api.getSettings().then((s) => setDock(s.show_dock_icon)).catch(() => setDock(true));
+    api.getSettings().then((s) => setIcons({ dock: s.show_dock_icon, tray: s.show_tray_icon })).catch(() => undefined);
   }, []);
   if (on === null) return null;
-  const toggleDock = async (show: boolean) => {
-    setDock(show);
+  const setIcon = async (patch: { show_dock_icon?: boolean; show_tray_icon?: boolean }) => {
     try {
       // Re-read first so this never overwrites a change made in another section.
-      await api.setSettings({ ...(await api.getSettings()), show_dock_icon: show });
+      const next = { ...(await api.getSettings()), ...patch };
+      await api.setSettings(next);
+      setIcons({ dock: next.show_dock_icon, tray: next.show_tray_icon });
     } catch (e) {
       toast(errText(e), true);
     }
@@ -1277,13 +1355,28 @@ function StartupSection({ toast }: { toast: Toast }) {
         登录时启动
       </label>
       <p className="muted small-text">开机登录后自动在{IS_MAC ? "菜单栏" : "任务栏通知区域"}运行，不弹出窗口，浏览器插件随时可用。保险库仍是锁定状态，要输入主密码才能用。</p>
-      {IS_MAC && dock !== null && (
+      {icons && (
         <>
+          {IS_MAC && (
+            <label className="check">
+              <input type="checkbox" checked={icons.dock} disabled={icons.dock && !icons.tray} onChange={(e) => setIcon({ show_dock_icon: e.target.checked })} />
+              在程序坞中显示图标
+            </label>
+          )}
           <label className="check">
-            <input type="checkbox" checked={dock} onChange={(e) => toggleDock(e.target.checked)} />
-            在程序坞中显示图标
+            <input
+              type="checkbox"
+              checked={icons.tray}
+              disabled={IS_MAC && icons.tray && !icons.dock}
+              onChange={(e) => setIcon({ show_tray_icon: e.target.checked })}
+            />
+            在{IS_MAC ? "菜单栏" : "任务栏通知区域"}显示图标
           </label>
-          <p className="muted small-text">关掉后 100Pass 只在后台运行，从菜单栏的锁形图标打开窗口。</p>
+          <p className="muted small-text">
+            {IS_MAC
+              ? "两个图标至少保留一个。只留菜单栏图标时，100Pass 在后台运行；只留程序坞图标时，点程序坞图标打开窗口。"
+              : "隐藏后关掉窗口，100Pass 仍在后台运行；从开始菜单再次打开 100Pass 就能回到窗口。"}
+          </p>
         </>
       )}
     </section>
@@ -1523,6 +1616,8 @@ function SettingsView({ status, toast, onImported }: { status: Status; toast: To
           {newPw2 && newPw !== newPw2 && <div className="error-text">两次输入的新主密码不一样</div>}
         </div>
       </section>
+
+      <UpdateSection toast={toast} />
 
       <section>
         <h3>关于</h3>

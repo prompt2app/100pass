@@ -134,6 +134,8 @@ export interface Settings {
   /** Show website icons for logins. */
   show_site_icons: boolean;
   show_dock_icon: boolean;
+  show_tray_icon: boolean;
+  check_updates: boolean;
 }
 
 export const api = {
@@ -172,6 +174,8 @@ export const api = {
   installBrowserIntegration: () => invoke<string[]>("install_browser_integration"),
   cliInstalled: () => invoke<string | null>("cli_installed"),
   installCli: () => invoke<string>("install_cli"),
+  getUpdate: () => invoke<UpdateState>("get_update"),
+  checkUpdate: () => invoke<UpdateState>("check_update"),
   autostartEnabled: () => invoke<boolean>("autostart_enabled"),
   setAutostart: (on: boolean) => invoke<void>("set_autostart", { on }),
 };
@@ -228,3 +232,6 @@ export const fieldLabel: Record<string, string> = {
   email: "邮箱",
   address: "地址",
 };
+
+export type Latest = { version: string; extension: string; notes: string[]; url: string };
+export type UpdateState = { current: string; latest: Latest | null; available: boolean };

@@ -54,6 +54,9 @@ button.big { padding: 7px 14px; font-size: 13px; }
 .gen code { display: block; font-size: 15px; background: #f6f7f9; padding: 12px; border-radius: 8px; word-break: break-all; }
 .actions { display: flex; gap: 8px; justify-content: flex-end; }
 .gen-av { background: #fff3d6; }
+.update { background: #eef3fe; color: #2f6fed; font-size: 12px; padding: 6px 12px; display: flex; justify-content: space-between; gap: 8px; }
+body:not(.wide) .update { margin: -10px -14px 10px; }
+.update a { color: #2f6fed; font-weight: 600; }
 
 @media (prefers-color-scheme: dark) {
   body { background: #1b1d21; color: #e6e8eb; } header, .bar, .list { border-color: #34383f; }

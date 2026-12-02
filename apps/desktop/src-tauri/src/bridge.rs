@@ -141,7 +141,9 @@ fn handle(app: &AppHandle, req: Request) -> Result<Value, String> {
     let state = app.state::<Shared>();
     let mut s = state.lock().unwrap();
     if req.cmd == "status" {
-        return Ok(json!({"ok": true, "unlocked": s.vault.is_unlocked(), "initialized": s.vault.is_initialized()}));
+        // The newest extension version the official site lists, so the popup can suggest updating.
+        let latest_extension = crate::update::latest().map(|l| l.extension).filter(|v| !v.is_empty());
+        return Ok(json!({"ok": true, "unlocked": s.vault.is_unlocked(), "initialized": s.vault.is_initialized(), "latest_extension": latest_extension}));
     }
     if !s.vault.is_unlocked() {
         if !s.vault.is_initialized() {

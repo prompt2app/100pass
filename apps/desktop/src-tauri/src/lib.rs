@@ -6,6 +6,7 @@ mod cli;
 mod favicon;
 mod platform;
 mod settings;
+mod update;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -184,20 +185,62 @@ fn set_settings(app: AppHandle, state: State<Shared>, value: settings::Settings)
     if !settings::AUTO_LOCK_CHOICES.contains(&value.auto_lock_minutes) {
         return Err("不支持的自动锁定时间".into());
     }
+    // Never hide both the Dock icon and the menu-bar icon: there would be no way back to the window.
+    let mut value = value;
+    if cfg!(target_os = "macos") && !value.show_dock_icon && !value.show_tray_icon {
+        return Err("程序坞图标和菜单栏图标至少要保留一个".into());
+    }
+    if !cfg!(target_os = "macos") {
+        value.show_dock_icon = true;
+    }
     let mut s = state.lock().unwrap();
     value
         .save(&s.settings_path)
         .map_err(|e| format!("保存设置失败：{e}"))?;
     let dock = value.show_dock_icon;
     let dock_changed = s.settings.show_dock_icon != dock;
+    let tray = value.show_tray_icon;
     s.settings = value;
     drop(s);
+    apply_tray_icon(&app, tray);
     if dock_changed {
         apply_dock_icon(&app, dock);
         // Changing the policy can push the window behind other apps; keep it in front.
         show_main_window(&app);
     }
     Ok(())
+}
+
+/// Show or hide the menu-bar / notification-area icon.
+fn apply_tray_icon(app: &AppHandle, show: bool) {
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let _ = tray.set_visible(show);
+    }
+}
+
+/// The last version info fetched from the official site, with this app's own version.
+#[derive(Serialize)]
+struct UpdateState {
+    current: &'static str,
+    latest: Option<update::Latest>,
+    available: bool,
+}
+
+fn update_state(latest: Option<update::Latest>) -> UpdateState {
+    let current = env!("CARGO_PKG_VERSION");
+    let available = latest.as_ref().is_some_and(|l| update::newer(&l.version, current));
+    UpdateState { current, latest, available }
+}
+
+#[tauri::command]
+fn get_update() -> UpdateState {
+    update_state(update::latest())
+}
+
+#[tauri::command]
+async fn check_update(app: AppHandle) -> CmdResult<UpdateState> {
+    let l = update::check(&app).await.map_err(|e| format!("检查更新失败：{e}"))?;
+    Ok(update_state(l))
 }
 
 /// macOS: Dock icon on (regular app) or off (menu-bar only). Other systems: nothing to do.
@@ -743,6 +786,9 @@ pub fn run() {
             spawn_auto_lock(app.handle().clone());
             bridge::spawn(app.handle().clone());
             setup_tray(app.handle())?;
+            let tray_on = app.state::<Shared>().lock().unwrap().settings.show_tray_icon;
+            apply_tray_icon(app.handle(), tray_on);
+            update::spawn(app.handle().clone());
             // Started by the system at login: stay in the menu bar / notification area.
             if std::env::args().any(|a| a == AUTOSTART_ARG) {
                 if let Some(window) = app.get_webview_window("main") {
@@ -787,6 +833,8 @@ pub fn run() {
             cli_installed,
             install_cli,
             autostart_enabled,
+            get_update,
+            check_update,
             set_autostart,
         ])
         .build(tauri::generate_context!())

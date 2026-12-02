@@ -72,7 +72,7 @@ def handle(req):
     cmd = req.get("cmd")
     url = req.get("url", "")
     if cmd == "status":
-        return {"ok": True, "unlocked": not LOCKED, "initialized": True}
+        return {"ok": True, "unlocked": not LOCKED, "initialized": True, "latest_extension": "99.0.0"}
     if cmd == "show":
         log({"cmd": "show"})
         return {"ok": True}
