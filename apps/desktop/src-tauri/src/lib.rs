@@ -683,6 +683,10 @@ fn spawn_auto_lock(app: AppHandle) {
 
 /// Shows the main window, used by the tray, Dock click and second launches.
 fn show_main_window(app: &AppHandle) {
+    if let Some(state) = app.try_state::<Shared>() {
+        let dock = state.lock().unwrap().settings.show_dock_icon;
+        apply_dock_icon(app, dock);
+    }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -765,6 +769,10 @@ pub fn run() {
                     lock_vault(app);
                 }
                 let _ = window.hide();
+                // Something (a system dialog, the WebView) can turn the app back into a regular
+                // Dock app while it runs; closing the window puts the saved choice back.
+                let dock = app.state::<Shared>().lock().unwrap().settings.show_dock_icon;
+                apply_dock_icon(app, dock);
             }
         })
         .setup(|app| {
