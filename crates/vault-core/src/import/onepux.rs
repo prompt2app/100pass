@@ -160,8 +160,14 @@ fn convert_item(it: &Value, vault_name: &str, warnings: &mut Vec<String>) -> Ite
                 continue;
             }
             let secret = kind == "concealed" || kind == "creditCardNumber";
+            // Card numbers and types get our own field names, whatever language the export used.
+            let name = match kind {
+                "creditCardNumber" => "number".to_string(),
+                "creditCardType" => "brand".to_string(),
+                _ => label_or(&label, &sec_title, kind),
+            };
             d.fields.push(Field {
-                name: label_or(&label, &sec_title, kind),
+                name,
                 value,
                 secret,
             });

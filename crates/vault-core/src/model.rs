@@ -72,15 +72,9 @@ pub struct ItemSummary {
 impl Item {
     pub fn summary(&self) -> ItemSummary {
         let d = &self.data;
-        let card_number = || d.fields.iter().find(|f| f.name == "number").map(|f| f.value.as_str());
         let subtitle = match d.kind {
             ItemKind::Login => d.username.clone(),
-            ItemKind::Card => d
-                .fields
-                .iter()
-                .find(|f| f.name == "number")
-                .map(|f| mask_card(&f.value))
-                .unwrap_or_default(),
+            ItemKind::Card => card_number(d).map(mask_card).unwrap_or_default(),
             _ => d.notes.lines().next().unwrap_or("").chars().take(40).collect(),
         };
         ItemSummary {
@@ -94,9 +88,48 @@ impl Item {
             has_totp: !d.totp.trim().is_empty(),
             updated_at: self.updated_at,
             trashed_at: self.trashed_at,
-            card_brand: if d.kind == ItemKind::Card { card_number().and_then(card_brand) } else { None },
+            card_brand: if d.kind == ItemKind::Card { card_brand_of(d) } else { None },
         }
     }
+}
+
+const NUMBER_NAMES: &[&str] = &["number", "卡号", "号码", "card number", "cardnumber", "ccnum", "银行卡号", "信用卡号"];
+const BRAND_NAMES: &[&str] = &["brand", "type", "类型", "卡组织", "卡类型", "card type"];
+
+/// The card number of a card item: a field named like a card number (ours, or labels
+/// from 1Password and other imports), else any field that is 12–19 digits.
+pub fn card_number(d: &ItemData) -> Option<&str> {
+    let named = d
+        .fields
+        .iter()
+        .find(|f| NUMBER_NAMES.contains(&f.name.trim().to_lowercase().as_str()) && !f.value.trim().is_empty());
+    let digits_only = || {
+        d.fields.iter().find(|f| {
+            let v = f.value.trim();
+            let n = v.chars().filter(|c| c.is_ascii_digit()).count();
+            (12..=19).contains(&n) && v.chars().all(|c| c.is_ascii_digit() || c == ' ' || c == '-')
+        })
+    };
+    named.or_else(digits_only).map(|f| f.value.as_str())
+}
+
+/// Card network: from a "type" field if it names one (1Password stores e.g. `unionpay`),
+/// otherwise judged from the number.
+pub fn card_brand_of(d: &ItemData) -> Option<&'static str> {
+    let stated = d.fields.iter().find(|f| BRAND_NAMES.contains(&f.name.trim().to_lowercase().as_str())).and_then(|f| {
+        let v = f.value.trim().to_lowercase().replace([' ', '_', '-'], "");
+        Some(match v.as_str() {
+            "visa" => "visa",
+            "mastercard" | "mc" | "万事达" => "mastercard",
+            "unionpay" | "银联" | "chinaunionpay" => "unionpay",
+            "amex" | "americanexpress" | "运通" => "amex",
+            "jcb" => "jcb",
+            "discover" => "discover",
+            "diners" | "dinersclub" => "diners",
+            _ => return None,
+        })
+    });
+    stated.or_else(|| card_number(d).and_then(card_brand))
 }
 
 /// `6228 **** 6511`: first and last four digits, like a printed receipt.
@@ -148,5 +181,23 @@ mod card_tests {
         assert_eq!(card_brand("6011 1111 1111 1117"), Some("discover"));
         assert_eq!(card_brand("9999 1111 2222 3333"), None);
         assert_eq!(card_brand("4514"), None);
+    }
+
+    #[test]
+    fn finds_numbers_and_brands_in_imported_cards() {
+        let f = |name: &str, value: &str| Field { name: name.into(), value: value.into(), secret: false };
+        // As imported from a Chinese 1Password export.
+        let d = ItemData {
+            kind: ItemKind::Card,
+            fields: vec![f("持卡人姓名", "scott"), f("类型", "unionpay"), f("号码", "6228480012346511"), f("有效期", "202806")],
+            ..Default::default()
+        };
+        assert_eq!(card_number(&d), Some("6228480012346511"));
+        assert_eq!(card_brand_of(&d), Some("unionpay"));
+        // Unknown labels: the 16-digit value is still the number; the brand comes from it.
+        let d = ItemData { kind: ItemKind::Card, fields: vec![f("有效期", "202806"), f("Kartennummer", "4514 1234 5678 0757")], ..Default::default() };
+        assert_eq!(card_number(&d), Some("4514 1234 5678 0757"));
+        assert_eq!(card_brand_of(&d), Some("visa"));
+        assert_eq!(card_number(&ItemData::default()), None);
     }
 }

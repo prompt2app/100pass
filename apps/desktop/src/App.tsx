@@ -359,13 +359,13 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
         <div className="brand">100Pass<span className="brand-zh">百密</span></div>
         <nav>
           <button className={isActive("全部条目") ? "active" : ""} onClick={() => go({ type: "list", filter: {}, label: "全部条目" })}>
-            <span className="nav-label"><IconAll />全部条目</span>
+            <span className="nav-label"><IconAll className="c-all" />全部条目</span>
           </button>
           <button
             className={isActive("收藏") ? "active" : ""}
             onClick={() => go({ type: "list", filter: { favorites: true }, label: "收藏" })}
           >
-            <span className="nav-label"><IconStar />收藏</span>
+            <span className="nav-label"><IconStar className="c-star" />收藏</span>
           </button>
           <div className="nav-title">类型</div>
           {KINDS.map((k) => {
@@ -376,7 +376,7 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
                 className={isActive(kindLabel[k]) ? "active" : ""}
                 onClick={() => go({ type: "list", filter: { kind: k }, label: kindLabel[k] })}
               >
-                <span className="nav-label"><KindIcon />{kindLabel[k]}</span>
+                <span className="nav-label"><KindIcon className={`c-${k}`} />{kindLabel[k]}</span>
               </button>
             );
           })}
@@ -387,21 +387,21 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
               className={isActive(`#${t}`) ? "active" : ""}
               onClick={() => go({ type: "list", filter: { tag: t }, label: `#${t}` })}
             >
-              <span className="nav-label"><IconTag /><span className="nav-text">{t}</span></span> <span className="count">{n}</span>
+              <span className="nav-label"><IconTag className="c-tag" /><span className="nav-text">{t}</span></span> <span className="count">{n}</span>
             </button>
           ))}
           <div className="nav-title">工具</div>
           <button className={view.type === "audit" ? "active" : ""} onClick={() => go({ type: "audit" })}>
-            <span className="nav-label"><IconShield />密码检查</span>
+            <span className="nav-label"><IconShield className="c-audit" />密码检查</span>
           </button>
           <button
             className={isActive("回收站") ? "active" : ""}
             onClick={() => go({ type: "list", filter: { trash: true }, label: "回收站" })}
           >
-            <span className="nav-label"><IconTrash />回收站</span>
+            <span className="nav-label"><IconTrash className="c-trash" />回收站</span>
           </button>
           <button className={view.type === "settings" ? "active" : ""} onClick={() => go({ type: "settings" })}>
-            <span className="nav-label"><IconSettings />设置</span>
+            <span className="nav-label"><IconSettings className="c-settings" />设置</span>
           </button>
         </nav>
         <button className="lock-btn" onClick={lock} title="锁定（⌘L / Ctrl+L）">
@@ -482,6 +482,7 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
               <ItemView
                 key={selected}
                 id={selected}
+                cardBrand={items.find((i) => i.id === selected)?.card_brand ?? null}
                 toast={toast}
                 onEdit={(it) => setEditing({ id: it.id, data: structuredClone(it.data) })}
                 onChanged={(stillExists) => {
@@ -574,23 +575,6 @@ function useSiteIcon(url: string | null | undefined): string | null {
     };
   }, [url, epoch]);
   return icon && icon.url === url?.trim() ? icon.src : null;
-}
-
-// Same ranges as `card_brand` in vault-core (model.rs), for the item being viewed.
-function cardBrandOf(n: string): string | null {
-  const d = n.replace(/\D/g, "");
-  if (d.length < 6) return null;
-  const p2 = +d.slice(0, 2);
-  const p4 = +d.slice(0, 4);
-  const p3 = Math.floor(p4 / 10);
-  if (d[0] === "4") return "visa";
-  if ((p2 >= 51 && p2 <= 55) || (p4 >= 2221 && p4 <= 2720)) return "mastercard";
-  if (p2 === 34 || p2 === 37) return "amex";
-  if (p4 >= 3528 && p4 <= 3589) return "jcb";
-  if (p2 === 62 || p2 === 81) return "unionpay";
-  if (p4 === 6011 || p2 === 65 || (p3 >= 644 && p3 <= 649)) return "discover";
-  if (p2 === 36 || p2 === 38 || p2 === 39 || (p3 >= 300 && p3 <= 305)) return "diners";
-  return null;
 }
 
 function Avatar({ title, kind, url, cardBrand }: { title: string; kind: ItemKind; url?: string | null; cardBrand?: string | null }) {
@@ -705,11 +689,13 @@ function TotpRow({ id, onCopy }: { id: string; onCopy: () => void }) {
 
 function ItemView({
   id,
+  cardBrand,
   toast,
   onEdit,
   onChanged,
 }: {
   id: string;
+  cardBrand: string | null;
   toast: Toast;
   onEdit: (it: Item) => void;
   onChanged: (stillExists: boolean) => void;
@@ -739,7 +725,7 @@ function ItemView({
           title={d.title}
           kind={d.kind}
           url={d.urls[0]}
-          cardBrand={cardBrandOf(d.fields.find((f) => f.name === "number")?.value ?? "")}
+          cardBrand={cardBrand}
         />
         <div>
           <h2>{d.title || "（无标题）"}</h2>
