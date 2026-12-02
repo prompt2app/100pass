@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -56,7 +57,7 @@ type Toast = (text: string, error?: boolean) => void;
 
 function emergencyKitText(accountKey: string, email: string) {
   return [
-    "百密 100pass 应急包",
+    "100Pass 应急包",
     "================",
     "",
     "换电脑、重装系统时，需要下面两样东西才能登录：",
@@ -110,7 +111,7 @@ export default function App() {
         status={status}
         onUnlocked={(saved) => {
           refresh();
-          if (saved > 0) toast.show(`已把锁定期间浏览器里登录的 ${saved} 个账号保存到百密`);
+          if (saved > 0) toast.show(`已把锁定期间浏览器里登录的 ${saved} 个账号保存到 100Pass`);
         }}
       />
     );
@@ -168,7 +169,7 @@ function SetupScreen({ onCreated }: { onCreated: (accountKey: string) => void })
   return (
     <div className="center">
       <form className="card auth" onSubmit={submit}>
-        <h1>创建百密账户</h1>
+        <h1>创建 100Pass 账户</h1>
         <p className="muted">
           主密码是唯一要记住的密码。它不会上传，也没人能帮你找回，请选一个长一点、只有你知道的句子。
         </p>
@@ -207,7 +208,7 @@ function AccountKeyScreen({
 }) {
   const [saved, setSaved] = useState(false);
   const saveKit = async () => {
-    const path = await save({ defaultPath: "百密-应急包.txt" });
+    const path = await save({ defaultPath: "100Pass-应急包.txt" });
     if (!path) return;
     await api.saveTextFile(path, emergencyKitText(accountKey, email));
     toast("已保存，打印后请删除电子版");
@@ -266,7 +267,7 @@ function UnlockScreen({ status, onUnlocked }: { status: Status; onUnlocked: (sav
     <div className="center">
       <form className="card auth" onSubmit={submit}>
         <div className="lock-icon">🔒</div>
-        <h1>百密已锁定</h1>
+        <h1>100Pass 已锁定</h1>
         {status.email && <p className="muted">{status.email}</p>}
         {!status.has_account_key && (
           <label>
@@ -354,7 +355,7 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
   return (
     <div className="layout">
       <aside className="sidebar">
-        <div className="brand">百密</div>
+        <div className="brand">100Pass</div>
         <nav>
           <button className={isActive("全部条目") ? "active" : ""} onClick={() => go({ type: "list", filter: {}, label: "全部条目" })}>
             <span className="nav-label"><IconAll />全部条目</span>
@@ -1183,7 +1184,7 @@ function SiteIconSection({ toast }: { toast: Toast }) {
         登录条目显示网站图标
       </label>
       <p className="muted small-text">
-        百密直接向条目里的网址请求图标，不经过任何第三方服务；图标加密保存在保险库里。IP 地址和内网地址不会去取。
+        100Pass 直接向条目里的网址请求图标，不经过任何第三方服务；图标加密保存在保险库里。IP 地址和内网地址不会去取。
       </p>
     </section>
   );
@@ -1233,16 +1234,20 @@ function AutoLockSection({ toast }: { toast: Toast }) {
         关闭窗口时锁定
       </label>
       <p className="muted small-text">
-        关闭窗口只会隐藏，百密仍在菜单栏（托盘）里运行，保持解锁，直到自动锁定时间到。要彻底退出请用菜单栏图标里的「退出」或 ⌘Q（退出时会锁定）。
+        关闭窗口只会隐藏，100Pass 仍在菜单栏（托盘）里运行，保持解锁，直到自动锁定时间到。要彻底退出请用菜单栏图标里的「退出」或 ⌘Q（退出时会锁定）。
       </p>
       <p className="muted small-text">
-        锁定期间在浏览器里登录，照样可以点「保存」：账号先暂存在内存里，下次解锁时自动存进百密（期间退出百密则不保存）。
+        锁定期间在浏览器里登录，照样可以点「保存」：账号先暂存在内存里，下次解锁时自动存进 100Pass（期间退出 100Pass 则不保存）。
       </p>
     </section>
   );
 }
 
 function SettingsView({ status, toast, onImported }: { status: Status; toast: Toast; onImported: () => void }) {
+  const [appVersion, setAppVersion] = useState("");
+  useEffect(() => {
+    getVersion().then(setAppVersion).catch(() => undefined);
+  }, []);
   const [revealPw, setRevealPw] = useState("");
   const [revealed, setRevealed] = useState("");
   const [oldPw, setOldPw] = useState("");
@@ -1265,7 +1270,7 @@ function SettingsView({ status, toast, onImported }: { status: Status; toast: To
       <section>
         <h3>浏览器插件</h3>
         <p className="muted">
-          装好百密浏览器插件后，点下面的按钮让 Chrome / Edge 能连上桌面 App。连接只在本机，不走网络；插件只能拿到当前网站对应的密码。
+          装好 100Pass 浏览器插件后，点下面的按钮让 Chrome / Edge 能连上桌面 App。连接只在本机，不走网络；插件只能拿到当前网站对应的密码。
         </p>
         <button
           onClick={() =>
@@ -1291,7 +1296,7 @@ function SettingsView({ status, toast, onImported }: { status: Status; toast: To
             onClick={() =>
               run(async () => {
                 const date = new Date().toISOString().slice(0, 10);
-                const path = await save({ defaultPath: `百密-备份-${date}.json` });
+                const path = await save({ defaultPath: `100Pass-备份-${date}.json` });
                 if (!path) return;
                 const n = await api.exportBackup(path, backupPw);
                 toast(`已备份 ${n} 个条目`);
@@ -1304,7 +1309,7 @@ function SettingsView({ status, toast, onImported }: { status: Status; toast: To
             disabled={backupPw.length < 8}
             onClick={() =>
               run(async () => {
-                const path = await open({ multiple: false, filters: [{ name: "百密备份", extensions: ["json"] }] });
+                const path = await open({ multiple: false, filters: [{ name: "100Pass 备份", extensions: ["json"] }] });
                 if (typeof path !== "string") return;
                 const r = await api.restoreBackup(path, backupPw);
                 toast(`已恢复 ${r.imported} 个条目`);
@@ -1330,7 +1335,7 @@ function SettingsView({ status, toast, onImported }: { status: Status; toast: To
               <button
                 onClick={() =>
                   run(async () => {
-                    const path = await save({ defaultPath: "百密-应急包.txt" });
+                    const path = await save({ defaultPath: "100Pass-应急包.txt" });
                     if (!path) return;
                     await api.saveTextFile(path, emergencyKitText(revealed, status.email));
                     toast("已保存，打印后请删除电子版");
@@ -1388,7 +1393,7 @@ function SettingsView({ status, toast, onImported }: { status: Status; toast: To
       <section>
         <h3>关于</h3>
         <p className="muted">
-          百密 100pass 0.1.0 · 账户 {status.account_id}
+          100Pass {appVersion} · 账户 {status.account_id}
           {status.email && ` · ${status.email}`}
           <br />
           数据用主密码和账户密钥加密，只存在本机。快捷键：⌘/Ctrl+F 搜索，⌘/Ctrl+N 新建，⌘/Ctrl+L 锁定。

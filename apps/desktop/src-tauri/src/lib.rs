@@ -610,12 +610,12 @@ const MENU_QUIT: &str = "quit";
 /// Menu-bar (macOS) / notification-area (Windows) icon. Closing the window only hides it;
 /// the icon is how the user brings it back or quits.
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, MENU_OPEN, "打开百密", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, MENU_OPEN, "打开 100Pass", true, None::<&str>)?;
     let lock = MenuItem::with_id(app, MENU_LOCK, "立即锁定", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, MENU_QUIT, "退出", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &lock, &quit])?;
     let builder = TrayIconBuilder::with_id("main-tray")
-        .tooltip("百密")
+        .tooltip("100Pass")
         .menu(&menu)
         // macOS convention: a click opens the menu. Elsewhere a left click opens the window.
         .show_menu_on_left_click(cfg!(target_os = "macos"))
