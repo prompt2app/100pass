@@ -1423,7 +1423,10 @@ function SettingsView({ status, toast, onImported }: { status: Status; toast: To
       <section>
         <h3>关于</h3>
         <p className="muted">
-          100Pass {appVersion} · 账户 {status.account_id}
+          100Pass {appVersion} · 作者{" "}
+          <a href="https://prompt2app.dev" onClick={(e) => { e.preventDefault(); openUrl("https://prompt2app.dev"); }}>
+            prompt2app
+          </a>
           {status.email && ` · ${status.email}`}
           <br />
           数据用主密码和账户密钥加密，只存在本机。快捷键：⌘/Ctrl+F 搜索，⌘/Ctrl+N 新建，⌘/Ctrl+L 锁定。
