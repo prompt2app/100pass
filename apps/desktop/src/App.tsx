@@ -356,7 +356,7 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
   return (
     <div className="layout">
       <aside className="sidebar">
-        <div className="brand">100Pass</div>
+        <div className="brand">100Pass<span className="brand-zh">百密</span></div>
         <nav>
           <button className={isActive("全部条目") ? "active" : ""} onClick={() => go({ type: "list", filter: {}, label: "全部条目" })}>
             <span className="nav-label"><IconAll />全部条目</span>
