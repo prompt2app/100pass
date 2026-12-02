@@ -99,23 +99,23 @@ async function render() {
         "p",
         { className: "msg" },
         notRunning
-          ? "百密桌面 App 没有运行。"
-          : "还没连上百密桌面 App。请先安装并打开桌面 App，在「设置 → 浏览器插件」里点「连接浏览器」，然后重启浏览器。",
+          ? "100Pass 桌面 App 没有运行。"
+          : "还没连上 100Pass 桌面 App。请先安装并打开桌面 App，在「设置 → 浏览器插件」里点「连接浏览器」，然后重启浏览器。",
       ),
     );
-    if (notRunning) app.append(h("button", { className: "p big", textContent: "打开百密", onclick: () => send({ type: "show" }) }));
+    if (notRunning) app.append(h("button", { className: "p big", textContent: "打开 100Pass", onclick: () => send({ type: "show" }) }));
     return;
   }
   if (!st.initialized) {
     stateEl.textContent = "未设置";
-    app.append(h("p", { className: "msg" }, "请先在百密桌面 App 里创建账户。"));
+    app.append(h("p", { className: "msg" }, "请先在 100Pass 桌面 App 里创建账户。"));
     return;
   }
   if (!st.unlocked) {
     stateEl.textContent = "🔒 已锁定";
     app.append(
-      h("p", { className: "msg" }, "百密已锁定。请在桌面 App 里输入主密码解锁。"),
-      h("button", { className: "p big", textContent: "打开百密解锁", onclick: () => send({ type: "show" }).then(() => window.close()) }),
+      h("p", { className: "msg" }, "100Pass 已锁定。请在桌面 App 里输入主密码解锁。"),
+      h("button", { className: "p big", textContent: "打开 100Pass 解锁", onclick: () => send({ type: "show" }).then(() => window.close()) }),
     );
     return;
   }
@@ -128,7 +128,18 @@ async function render() {
 
   const site = await send({ type: "find-tab" });
   const siteItems: Item[] = site.ok ? site.items : [];
-  forSite.append(h("h4", {}, siteItems.length ? "当前网站" : "当前网站没有保存的账号"), ...siteItems.map((i) => itemRow(i, true)));
+  if (siteItems.length) {
+    forSite.append(h("h4", {}, "当前网站"), ...siteItems.map((i) => itemRow(i, true)));
+  } else {
+    // Nothing for this page (or a browser page like chrome://extensions): show everything instead.
+    const all = await send({ type: "search", query: "" });
+    const allItems: Item[] = all.ok ? all.items : [];
+    forSite.append(
+      h("h4", {}, allItems.length ? "当前网站没有保存的账号 · 全部条目" : "当前网站没有保存的账号"),
+      ...allItems.map((i) => itemRow(i, false)),
+    );
+    if (allItems.length >= 50) forSite.append(h("h4", {}, "只显示前 50 个，输入关键词搜索更多"));
+  }
 
   let timer = 0;
   search.addEventListener("input", () => {

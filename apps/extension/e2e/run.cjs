@@ -312,7 +312,7 @@ async function cardLocked(env) {
     const top = page.mainFrame();
     const shown = await waitFor(async () => (await uiTexts(top, ".card .t")).length > 0, 6000);
     const t = shown ? await uiTexts(top, ".card .t") : [];
-    check("locked: card says 百密已锁定", t.some((x) => x.includes("百密已锁定")), JSON.stringify(t));
+    check("locked: card says 100Pass 已锁定", t.some((x) => x.includes("100Pass 已锁定")), JSON.stringify(t));
     await uiClick(top, ".card .unlock", 0);
     check("locked: 解锁 asks the desktop app to show", !!(await waitFor(() => readLog(env.logFile).some((l) => l.cmd === "show"), 3000)));
     await page.close();

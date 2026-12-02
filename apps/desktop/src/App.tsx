@@ -620,19 +620,25 @@ function CopyRow({
   secret,
   onCopy,
   extra,
+  oneLine,
 }: {
   label: string;
   value: string;
   secret?: boolean;
   onCopy: () => void;
   extra?: React.ReactNode;
+  /** Long values (URLs) stay on one line, cut with …; the full text shows on hover. */
+  oneLine?: boolean;
 }) {
   const [shown, setShown] = useState(false);
   if (!value) return null;
   return (
     <div className="field-row">
       <div className="field-label">{label}</div>
-      <div className={`field-value ${secret && !shown ? "masked" : ""} ${secret ? "mono" : ""}`}>
+      <div
+        className={`field-value ${secret && !shown ? "masked" : ""} ${secret ? "mono" : ""} ${oneLine ? "one-line" : ""}`}
+        title={oneLine ? value : undefined}
+      >
         {secret && !shown ? "••••••••••••" : value}
       </div>
       <div className="field-actions">
@@ -761,6 +767,7 @@ function ItemView({
             key={i}
             label={i === 0 ? "网址" : ""}
             value={u}
+            oneLine
             onCopy={() => {
               api.copyText(u);
               toast("已复制网址");

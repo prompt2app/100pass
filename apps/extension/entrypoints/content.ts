@@ -282,9 +282,9 @@ function run() {
     const menu = el("div", "menu");
     if (!r.ok) {
       if (r.error !== "locked") return closeMenu(); // app not running / not connected: stay quiet in pages
-      menu.append(el("div", "head", "百密"));
+      menu.append(el("div", "head", "100Pass"));
       const b = el("button", "item");
-      b.append(el("div", "t", "百密已锁定"), el("div", "s", "点击打开桌面 App 解锁"));
+      b.append(el("div", "t", "100Pass 已锁定"), el("div", "s", "点击打开桌面 App 解锁"));
       b.addEventListener("click", (e) => {
         if (!e.isTrusted) return;
         send({ type: "show" });
@@ -296,7 +296,7 @@ function run() {
       const otp = isOtpField(field);
       const items = (r.items ?? []).filter((it) => !otp || it.has_totp);
       if (items.length === 0) return closeMenu();
-      menu.append(el("div", "head", otp ? "百密 · 选择要填入验证码的账号" : "百密 · 选择要填充的账号"));
+      menu.append(el("div", "head", otp ? "100Pass · 选择要填入验证码的账号" : "100Pass · 选择要填充的账号"));
       const pick = (b: HTMLElement, it: Match, mode: Mode) => {
         b.addEventListener("mousedown", (e) => e.preventDefault()); // keep focus on the field
         b.addEventListener("click", async (e) => {
@@ -641,7 +641,7 @@ function run() {
     c.append(el("div", "logo", "百"));
     if (locked) {
       const meta = el("div", "meta");
-      meta.append(el("div", "t", "百密已锁定"), el("div", "s", "解锁后即可自动登录"));
+      meta.append(el("div", "t", "100Pass 已锁定"), el("div", "s", "解锁后即可自动登录"));
       const unlock = el("button", "link unlock", "解锁");
       unlock.addEventListener("click", (e) => {
         if (!e.isTrusted) return;
@@ -752,10 +752,10 @@ function run() {
     if (!p) return;
     const bar = el("div", "bar");
     bar.append(
-      el("div", "t", p.action === "update" ? "更新百密里的密码？" : "保存到百密？"),
+      el("div", "t", p.action === "update" ? "更新 100Pass 里的密码？" : "保存到 100Pass？"),
       el("div", "s", `${p.username || "（无用户名）"} · ${p.site}`),
     );
-    if (p.locked) bar.append(el("div", "s", "百密已锁定，先暂存，解锁后自动保存"));
+    if (p.locked) bar.append(el("div", "s", "100Pass 已锁定，先暂存，解锁后自动保存"));
     const row = el("div", "row");
     const no = el("button", "btn", p.action === "update" ? "不更新" : "不保存");
     const yes = el("button", "btn p", p.action === "update" ? "更新" : "保存");
@@ -766,7 +766,7 @@ function run() {
     yes.addEventListener("click", async (e) => {
       if (!e.isTrusted) return;
       const r = await send<{ ok: boolean; action?: string; error?: string }>({ type: "save-confirm" });
-      bar.replaceChildren(el("div", "t", r?.ok ? (r.action === "queued" ? "已暂存，解锁百密后自动保存" : "已保存到百密") : r?.error === "locked" ? "百密已锁定，请先解锁再保存" : "保存失败"));
+      bar.replaceChildren(el("div", "t", r?.ok ? (r.action === "queued" ? "已暂存，解锁 100Pass 后自动保存" : "已保存到 100Pass") : r?.error === "locked" ? "100Pass 已锁定，请先解锁再保存" : "保存失败"));
       setTimeout(() => bar.remove(), 2000);
     });
     row.append(no, yes);
