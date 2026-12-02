@@ -41,6 +41,8 @@ export interface ItemSummary {
   has_totp: boolean;
   updated_at: number;
   trashed_at: number | null;
+  /** Card network from the number, for card items. */
+  card_brand: string | null;
 }
 
 export interface Status {

@@ -473,6 +473,13 @@ label.slider input {
   height: 70%;
   object-fit: contain;
 }
+.avatar.art {
+  background: none;
+}
+.avatar.art svg {
+  width: 100%;
+  height: 100%;
+}
 .avatar.kind-note {
   background: #e8a33d;
 }

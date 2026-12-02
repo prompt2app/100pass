@@ -65,11 +65,14 @@ pub struct ItemSummary {
     pub has_totp: bool,
     pub updated_at: i64,
     pub trashed_at: Option<i64>,
+    /// Card network judged from the number (`visa`, `mastercard`, `unionpay`, ...); cards only.
+    pub card_brand: Option<&'static str>,
 }
 
 impl Item {
     pub fn summary(&self) -> ItemSummary {
         let d = &self.data;
+        let card_number = || d.fields.iter().find(|f| f.name == "number").map(|f| f.value.as_str());
         let subtitle = match d.kind {
             ItemKind::Login => d.username.clone(),
             ItemKind::Card => d
@@ -91,15 +94,59 @@ impl Item {
             has_totp: !d.totp.trim().is_empty(),
             updated_at: self.updated_at,
             trashed_at: self.trashed_at,
+            card_brand: if d.kind == ItemKind::Card { card_number().and_then(card_brand) } else { None },
         }
     }
 }
 
+/// `6228 **** 6511`: first and last four digits, like a printed receipt.
 fn mask_card(n: &str) -> String {
     let digits: String = n.chars().filter(|c| c.is_ascii_digit()).collect();
-    if digits.len() >= 4 {
-        format!("•••• {}", &digits[digits.len() - 4..])
-    } else {
-        String::new()
+    match digits.len() {
+        12.. => format!("{} **** {}", &digits[..4], &digits[digits.len() - 4..]),
+        4.. => format!("**** {}", &digits[digits.len() - 4..]),
+        _ => String::new(),
+    }
+}
+
+/// Card network from the number's leading digits (IIN ranges).
+pub fn card_brand(n: &str) -> Option<&'static str> {
+    let digits: String = n.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.len() < 6 {
+        return None;
+    }
+    let p2: u32 = digits[..2].parse().ok()?;
+    let p4: u32 = digits[..4].parse().ok()?;
+    Some(match () {
+        _ if digits.starts_with('4') => "visa",
+        _ if (51..=55).contains(&p2) || (2221..=2720).contains(&p4) => "mastercard",
+        _ if p2 == 34 || p2 == 37 => "amex",
+        _ if (3528..=3589).contains(&p4) => "jcb",
+        _ if p2 == 62 || p2 == 81 => "unionpay",
+        _ if p4 == 6011 || p2 == 65 || (644..=649).contains(&(p4 / 10)) => "discover",
+        _ if p2 == 36 || p2 == 38 || p2 == 39 || (300..=305).contains(&(p4 / 10)) => "diners",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod card_tests {
+    use super::*;
+
+    #[test]
+    fn masks_and_brands_card_numbers() {
+        assert_eq!(mask_card("6228 4800 1234 6511"), "6228 **** 6511");
+        assert_eq!(mask_card("4514-1234-5678-0757"), "4514 **** 0757");
+        assert_eq!(mask_card("0757"), "**** 0757");
+        assert_eq!(mask_card(""), "");
+        assert_eq!(card_brand("4514 1234 5678 0757"), Some("visa"));
+        assert_eq!(card_brand("5500 0000 0000 0004"), Some("mastercard"));
+        assert_eq!(card_brand("2223 0000 4841 0010"), Some("mastercard"));
+        assert_eq!(card_brand("3782 822463 10005"), Some("amex"));
+        assert_eq!(card_brand("3530 1113 3330 0000"), Some("jcb"));
+        assert_eq!(card_brand("6228 4800 1234 6511"), Some("unionpay"));
+        assert_eq!(card_brand("6011 1111 1111 1117"), Some("discover"));
+        assert_eq!(card_brand("9999 1111 2222 3333"), None);
+        assert_eq!(card_brand("4514"), None);
     }
 }

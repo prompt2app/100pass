@@ -5,6 +5,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ImportPanel } from "./ImportPanel";
 import {
+  CardArt,
   IconAll,
   IconCard,
   IconIdentity,
@@ -447,7 +448,7 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
                     setSelected(i.id);
                   }}
                 >
-                  <Avatar title={i.title} kind={i.kind} url={i.url} />
+                  <Avatar title={i.title} kind={i.kind} url={i.url} cardBrand={i.card_brand} />
                   <div className="li-text">
                     <div className="li-title">
                       {i.title || "（无标题）"} {i.favorite && <span className="star">★</span>}
@@ -575,13 +576,37 @@ function useSiteIcon(url: string | null | undefined): string | null {
   return icon && icon.url === url?.trim() ? icon.src : null;
 }
 
-function Avatar({ title, kind, url }: { title: string; kind: ItemKind; url?: string | null }) {
+// Same ranges as `card_brand` in vault-core (model.rs), for the item being viewed.
+function cardBrandOf(n: string): string | null {
+  const d = n.replace(/\D/g, "");
+  if (d.length < 6) return null;
+  const p2 = +d.slice(0, 2);
+  const p4 = +d.slice(0, 4);
+  const p3 = Math.floor(p4 / 10);
+  if (d[0] === "4") return "visa";
+  if ((p2 >= 51 && p2 <= 55) || (p4 >= 2221 && p4 <= 2720)) return "mastercard";
+  if (p2 === 34 || p2 === 37) return "amex";
+  if (p4 >= 3528 && p4 <= 3589) return "jcb";
+  if (p2 === 62 || p2 === 81) return "unionpay";
+  if (p4 === 6011 || p2 === 65 || (p3 >= 644 && p3 <= 649)) return "discover";
+  if (p2 === 36 || p2 === 38 || p2 === 39 || (p3 >= 300 && p3 <= 305)) return "diners";
+  return null;
+}
+
+function Avatar({ title, kind, url, cardBrand }: { title: string; kind: ItemKind; url?: string | null; cardBrand?: string | null }) {
   const site = useSiteIcon(kind === "login" ? url : null);
   const [broken, setBroken] = useState<string | null>(null);
   if (site && broken !== site) {
     return (
       <div className="avatar site">
         <img src={site} alt="" onError={() => setBroken(site)} />
+      </div>
+    );
+  }
+  if (kind === "card") {
+    return (
+      <div className="avatar art">
+        <CardArt brand={cardBrand} />
       </div>
     );
   }
@@ -710,7 +735,12 @@ function ItemView({
   return (
     <div className="item-view">
       <div className="item-head">
-        <Avatar title={d.title} kind={d.kind} url={d.urls[0]} />
+        <Avatar
+          title={d.title}
+          kind={d.kind}
+          url={d.urls[0]}
+          cardBrand={cardBrandOf(d.fields.find((f) => f.name === "number")?.value ?? "")}
+        />
         <div>
           <h2>{d.title || "（无标题）"}</h2>
           <div className="muted">{kindLabel[d.kind]}</div>

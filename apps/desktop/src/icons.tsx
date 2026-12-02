@@ -107,3 +107,94 @@ export const IconLock = (p: IconProps) => (
     <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
   </Svg>
 );
+
+// Card artwork for bank-card avatars: a network badge when the number tells us the network,
+// otherwise a generic card. Drawn here (simple shapes and text), not copied logo files.
+export function CardArt({ brand, size = 32 }: { brand?: string | null; size?: number }) {
+  const common = { width: size, height: size, viewBox: "0 0 32 32", "aria-hidden": true } as const;
+  const text = (t: string, fill: string, fs: number, extra: Record<string, string | number> = {}) => (
+    <text
+      x="16"
+      y="16"
+      textAnchor="middle"
+      dominantBaseline="central"
+      fontFamily="Helvetica Neue, Arial, sans-serif"
+      fontWeight={800}
+      fontSize={fs}
+      fill={fill}
+      {...extra}
+    >
+      {t}
+    </text>
+  );
+  switch (brand) {
+    case "visa":
+      return (
+        <svg {...common}>
+          <rect width="32" height="32" rx="7" fill="#1434CB" />
+          {text("VISA", "#fff", 10.5, { fontStyle: "italic", letterSpacing: -0.3 })}
+        </svg>
+      );
+    case "mastercard":
+      return (
+        <svg {...common}>
+          <rect width="32" height="32" rx="7" fill="#1f1f1f" />
+          <circle cx="12.5" cy="16" r="7" fill="#EB001B" />
+          <circle cx="19.5" cy="16" r="7" fill="#F79E1B" fillOpacity="0.9" />
+        </svg>
+      );
+    case "unionpay":
+      return (
+        <svg {...common}>
+          <rect width="32" height="32" rx="7" fill="#fff" stroke="#e3e5ea" />
+          <path d="M6 8h8l-3 16H3z" fill="#E21836" />
+          <path d="M13 8h8l-3 16h-8z" fill="#00447C" />
+          <path d="M20 8h8l-3 16h-8z" fill="#007B84" />
+          {text("银联", "#fff", 8.5, { y: 16.5 })}
+        </svg>
+      );
+    case "amex":
+      return (
+        <svg {...common}>
+          <rect width="32" height="32" rx="7" fill="#016FD0" />
+          {text("AMEX", "#fff", 8.5)}
+        </svg>
+      );
+    case "jcb":
+      return (
+        <svg {...common}>
+          <rect width="32" height="32" rx="7" fill="#fff" stroke="#e3e5ea" />
+          <rect x="4" y="8" width="8" height="16" rx="3" fill="#0E4C96" />
+          <rect x="12" y="8" width="8" height="16" rx="3" fill="#E21836" />
+          <rect x="20" y="8" width="8" height="16" rx="3" fill="#007B40" />
+          {text("JCB", "#fff", 8)}
+        </svg>
+      );
+    case "discover":
+      return (
+        <svg {...common}>
+          <rect width="32" height="32" rx="7" fill="#fff" stroke="#e3e5ea" />
+          <circle cx="16" cy="16" r="6" fill="#F58220" />
+          {text("DISC", "#231F20", 6, { y: 27 })}
+        </svg>
+      );
+    case "diners":
+      return (
+        <svg {...common}>
+          <rect width="32" height="32" rx="7" fill="#0079BE" />
+          <circle cx="16" cy="16" r="8" fill="none" stroke="#fff" strokeWidth="2" />
+          <path d="M14 11v10M18 11v10" stroke="#fff" strokeWidth="2" />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...common}>
+          <rect x="1" y="5" width="30" height="22" rx="4" fill="#7cc4fa" />
+          <rect x="1" y="9" width="30" height="4" fill="#1f2a37" />
+          <rect x="4" y="17" width="12" height="2" rx="1" fill="#2a6fb0" />
+          <rect x="4" y="21" width="8" height="1.6" rx="0.8" fill="#2a6fb0" />
+          <rect x="21" y="17" width="7" height="6" rx="1.5" fill="#e8f4fe" />
+        </svg>
+      );
+  }
+}
