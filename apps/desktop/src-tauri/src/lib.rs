@@ -841,6 +841,13 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building 100pass");
     app.run(|app, event| match event {
+        // macOS sets the regular (Dock icon) policy when launching finishes, after setup ran:
+        // apply the saved choice again now, or "在程序坞中显示图标" off would still show the icon.
+        #[cfg(target_os = "macos")]
+        RunEvent::Ready => {
+            let dock = app.state::<Shared>().lock().unwrap().settings.show_dock_icon;
+            apply_dock_icon(app, dock);
+        }
         // Dock icon clicked while no window is visible.
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show_main_window(app),
