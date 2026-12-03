@@ -206,6 +206,40 @@ async function saveSpa(env) {
   await page.close();
 }
 
+// 8b. afdian-style: no form, div login button, page hashes the password box before logging in.
+async function saveDivButton(env) {
+  const page = await env.context.newPage();
+  await page.goto(`${env.base}/div-login`);
+  await page.click("input[name=account]");
+  await page.keyboard.type("fan@example.com");
+  await page.click("input[name=password]");
+  await page.keyboard.type("Typed-Pw-12345");
+  await page.click("#divgo");
+  const bar = await waitFor(async () => (await uiTexts(page.mainFrame(), ".bar .t")).length > 0, 6000);
+  check("save-div: save bar appears", !!bar);
+  if (bar) {
+    await uiClick(page.mainFrame(), ".bar .btn.p", 0);
+    const saved = await waitFor(() => readLog(env.logFile).find((l) => l.cmd === "save"), 4000);
+    check("save-div: saves the typed password, not the page's hash", !!saved && saved.pwlen === 14 && saved.username === "fan@example.com", JSON.stringify(saved));
+  }
+  await page.close();
+}
+
+// 8c. the user types a login and the page leaves without any recognised button press.
+async function saveOnLeave(env) {
+  const page = await env.context.newPage();
+  await page.goto(`${env.base}/div-login-leave`);
+  await page.click("input[name=account]");
+  await page.keyboard.type("leaver@example.com");
+  await page.click("input[name=password]");
+  await page.keyboard.type("Leave-Pw-777");
+  await page.evaluate(() => { location.href = "/plain"; });
+  await page.waitForURL(/\/plain$/);
+  const bar = await waitFor(async () => (await uiTexts(page.mainFrame(), ".bar .t")).length > 0, 6000);
+  check("save-leave: save bar appears on the next page", !!bar);
+  await page.close();
+}
+
 // 9. save after login inside the cross-origin iframe.
 async function saveIframe(env) {
   const page = await env.context.newPage();
@@ -595,7 +629,7 @@ async function bastionPopup(env) {
   await page.close();
 }
 
-const ALL = { bastionCard, bastionMenu, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
+const ALL = { bastionCard, bastionMenu, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveDivButton, saveOnLeave, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
 const OPTIONAL = { csdnReal };
 
 (async () => {

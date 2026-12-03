@@ -257,7 +257,7 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
     case "show":
       return native({ cmd: "show" });
     case "generate":
-      return native({ cmd: "generate" });
+      return native({ cmd: "generate", options: msg.options });
     case "search":
       return native({ cmd: "search", query: String(msg.query ?? "") });
     case "copy":

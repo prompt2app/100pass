@@ -15,11 +15,17 @@ pub struct PasswordOptions {
     pub symbols: bool,
     /// Skip look-alike characters such as 0/O and 1/l/I.
     pub avoid_ambiguous: bool,
+    /// Symbols to draw from when `symbols` is on; empty means the built-in set.
+    pub symbol_set: String,
+    /// Characters never to use.
+    pub exclude: String,
 }
+
+pub const DEFAULT_SYMBOLS: &str = "!@#$%^&*-_=+?.,;:";
 
 impl Default for PasswordOptions {
     fn default() -> Self {
-        PasswordOptions { length: 20, lowercase: true, uppercase: true, digits: true, symbols: true, avoid_ambiguous: true }
+        PasswordOptions { length: 20, lowercase: true, uppercase: true, digits: true, symbols: true, avoid_ambiguous: true, symbol_set: String::new(), exclude: String::new() }
     }
 }
 
@@ -40,15 +46,29 @@ pub fn generate_password(o: &PasswordOptions) -> Result<String> {
         return Err(Error::Invalid("length must be 4-128".into()));
     }
     const AMBIG: &str = "0O1lI|`'\"";
+    let symbols: String = {
+        let custom: String = o.symbol_set.chars().filter(|c| c.is_ascii_punctuation()).collect();
+        if custom.is_empty() { DEFAULT_SYMBOLS.into() } else { custom }
+    };
     let sets: Vec<Vec<char>> = [
         (o.lowercase, "abcdefghijklmnopqrstuvwxyz"),
         (o.uppercase, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
         (o.digits, "0123456789"),
-        (o.symbols, "!@#$%^&*-_=+?.,;:"),
+        (o.symbols, symbols.as_str()),
     ]
     .iter()
     .filter(|(on, _)| *on)
-    .map(|(_, s)| s.chars().filter(|c| !o.avoid_ambiguous || !AMBIG.contains(*c)).collect())
+    .map(|(_, s)| {
+        let mut v: Vec<char> = s
+            .chars()
+            .filter(|c| !o.avoid_ambiguous || !AMBIG.contains(*c))
+            .filter(|c| !o.exclude.contains(*c))
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    })
+    .filter(|v: &Vec<char>| !v.is_empty())
     .collect();
     if sets.is_empty() {
         return Err(Error::Invalid("choose at least one character set".into()));
@@ -91,5 +111,23 @@ mod tests {
             assert!(!p.contains('0') && !p.contains('l'));
         }
         assert_eq!(generate_passphrase(4, "-").unwrap().split('-').count(), 4);
+    }
+
+    #[test]
+    fn custom_symbols_and_exclusions() {
+        let o = PasswordOptions {
+            length: 40,
+            symbol_set: "#_ a".into(),
+            exclude: "abcXYZ9".into(),
+            ..Default::default()
+        };
+        for _ in 0..50 {
+            let p = generate_password(&o).unwrap();
+            assert!(p.chars().any(|c| c == '#' || c == '_'));
+            assert!(p.chars().all(|c| c.is_ascii_alphanumeric() || c == '#' || c == '_'));
+            assert!(!p.chars().any(|c| "abcXYZ9".contains(c)));
+        }
+        let none = PasswordOptions { uppercase: false, digits: false, symbols: false, exclude: "abcdefghijklmnopqrstuvwxyz".into(), ..Default::default() };
+        assert!(generate_password(&none).is_err());
     }
 }

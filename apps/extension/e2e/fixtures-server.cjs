@@ -65,7 +65,27 @@ document.getElementById("pbtn").onclick = async function () {
 };
 </script>`;
 
+// afdian.com-style login: no <form>, the login "button" is a div, and the page swaps the password box's
+// value for a hash on mousedown before its click handler logs in (SPA, no navigation).
+const DIV_LOGIN = `<div class="login">
+  <input name="account" type="text" placeholder="邮箱 / 手机号码">
+  <input name="password" type="password" autocomplete="current-password" placeholder="密码">
+  <div class="vm-btn" id="divgo" style="cursor:pointer;display:inline-block;padding:8px 20px;background:#946ce6;color:#fff">登录</div>
+  <div id="result"></div>
+</div>
+<script>
+const pwBox = document.querySelector("input[name=password]");
+document.getElementById("divgo").addEventListener("mousedown", () => { pwBox.value = "0123456789abcdef0123456789abcdef"; });
+document.getElementById("divgo").addEventListener("click", async () => {
+  await fetch("/api/login", { method: "POST", body: "x" });
+  document.querySelector(".login").innerHTML = "<p>登录成功</p>";
+});
+</script>`;
+
 const routes = {
+  "/div-login": () => page("div-login", `<h3>div button login</h3>${DIV_LOGIN}`),
+  // Same page, but the user leaves by a plain link right after typing (pagehide fallback).
+  "/div-login-leave": () => page("div-login-leave", `<h3>leave</h3>${DIV_LOGIN}<a id="away" href="/plain">去别处</a>`),
   // ----- top-level pages on blog.pass100test.localhost -----
   "/plain": (h) => page("plain", `<h3>plain form</h3>${LOGIN_FORM}`),
   "/react": () =>

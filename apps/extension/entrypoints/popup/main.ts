@@ -41,18 +41,100 @@ function hostOf(url?: string | null) {
   }
 }
 
+type GenOptions = {
+  length: number;
+  lowercase: boolean;
+  uppercase: boolean;
+  digits: boolean;
+  symbols: boolean;
+  avoid_ambiguous: boolean;
+  symbol_set: string;
+  exclude: string;
+};
+const DEFAULT_SYMBOLS = "!@#$%^&*-_=+?.,;:";
+const GEN_DEFAULTS: GenOptions = { length: 20, lowercase: true, uppercase: true, digits: true, symbols: true, avoid_ambiguous: true, symbol_set: "", exclude: "" };
+const GEN_KEY = "generatorOptions";
+
 function generatorPane() {
   const code = h("code", {}, "");
+  const err = h("div", { className: "muted gen-err" }, "");
+  let opts: GenOptions = { ...GEN_DEFAULTS };
   const regen = async () => {
-    const r = await send({ type: "generate" });
+    const r = await send({ type: "generate", options: opts });
     code.textContent = r.ok ? r.password : "";
+    err.textContent = r.ok ? "" : r.error === "choose at least one character set" ? "至少要有一种可用字符" : r.error ?? "生成失败";
   };
-  regen();
+  let timer = 0;
+  const changed = () => {
+    chrome.storage.local.set({ [GEN_KEY]: opts });
+    clearTimeout(timer);
+    timer = window.setTimeout(regen, 150);
+  };
+
+  const lenLabel = h("span", {}, "");
+  const len = h("input", { type: "range", min: "8", max: "64" });
+  len.oninput = () => {
+    opts.length = +len.value;
+    lenLabel.textContent = `长度 ${opts.length}`;
+    changed();
+  };
+  const checks = (
+    [
+      ["uppercase", "大写"],
+      ["lowercase", "小写"],
+      ["digits", "数字"],
+      ["symbols", "符号"],
+      ["avoid_ambiguous", "排除易混字符"],
+    ] as const
+  ).map(([k, label]) => {
+    const box = h("input", { type: "checkbox" });
+    box.onchange = () => {
+      opts[k] = box.checked;
+      symbolsInput.disabled = !opts.symbols;
+      changed();
+    };
+    return { k, box, el: h("label", { className: "check" }, box, label) };
+  });
+  const symbolsInput = h("input", { type: "text", placeholder: `默认 ${DEFAULT_SYMBOLS}`, spellcheck: false });
+  symbolsInput.oninput = () => {
+    opts.symbol_set = symbolsInput.value;
+    changed();
+  };
+  const excludeInput = h("input", { type: "text", placeholder: "例如 {}[]<>", spellcheck: false });
+  excludeInput.oninput = () => {
+    opts.exclude = excludeInput.value;
+    changed();
+  };
+  const sync = () => {
+    len.value = String(opts.length);
+    lenLabel.textContent = `长度 ${opts.length}`;
+    for (const c of checks) c.box.checked = opts[c.k];
+    symbolsInput.value = opts.symbol_set;
+    symbolsInput.disabled = !opts.symbols;
+    excludeInput.value = opts.exclude;
+  };
+  const reset = h("button", {
+    textContent: "恢复默认",
+    onclick: () => {
+      opts = { ...GEN_DEFAULTS };
+      sync();
+      changed();
+    },
+  });
+
+  sync();
+  chrome.storage.local.get(GEN_KEY).then((v) => {
+    const saved = v[GEN_KEY] as Partial<GenOptions> | undefined;
+    if (saved) opts = { ...GEN_DEFAULTS, ...saved, length: Math.min(64, Math.max(8, Number(saved.length) || 20)) };
+    sync();
+    regen();
+  });
+
   return h(
     "div",
     { className: "detail" },
     h("div", { className: "dhead" }, h("div", { className: "av big gen-av" }, "🔑"), h("h2", {}, "密码生成器")),
-    h("div", { className: "gen" }, code),
+    h("div", { className: "gen" }, code, err),
     h(
       "div",
       { className: "actions" },
@@ -65,6 +147,15 @@ function generatorPane() {
           toast("已复制");
         },
       }),
+    ),
+    h(
+      "div",
+      { className: "gen-rules" },
+      h("label", { className: "slider" }, lenLabel, len),
+      h("div", { className: "checks" }, ...checks.map((c) => c.el)),
+      h("label", { className: "field" }, h("span", {}, "可用符号"), symbolsInput),
+      h("label", { className: "field" }, h("span", {}, "不使用的字符"), excludeInput),
+      h("div", { className: "actions" }, reset),
     ),
   );
 }

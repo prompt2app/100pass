@@ -892,16 +892,31 @@ function ItemView({
 
 // ---------- editor ----------
 
+const GEN_KEY = "generatorOptions";
+const GEN_DEFAULTS: PasswordOptions = {
+  length: 20,
+  lowercase: true,
+  uppercase: true,
+  digits: true,
+  symbols: true,
+  avoid_ambiguous: true,
+  symbol_set: "",
+  exclude: "",
+};
+
 function Generator({ onUse }: { onUse: (pw: string) => void }) {
   const [mode, setMode] = useState<"chars" | "words">("chars");
-  const [opts, setOpts] = useState<PasswordOptions>({
-    length: 20,
-    lowercase: true,
-    uppercase: true,
-    digits: true,
-    symbols: true,
-    avoid_ambiguous: true,
+  const [opts, setOptsState] = useState<PasswordOptions>(() => {
+    try {
+      return { ...GEN_DEFAULTS, ...JSON.parse(localStorage.getItem(GEN_KEY) ?? "{}") };
+    } catch {
+      return GEN_DEFAULTS;
+    }
   });
+  const setOpts = (o: PasswordOptions) => {
+    setOptsState(o);
+    localStorage.setItem(GEN_KEY, JSON.stringify(o));
+  };
   const [words, setWords] = useState(4);
   const [value, setValue] = useState("");
   const regen = useCallback(async () => {
@@ -914,7 +929,7 @@ function Generator({ onUse }: { onUse: (pw: string) => void }) {
   useEffect(() => {
     regen();
   }, [regen]);
-  const toggle = (k: keyof PasswordOptions) => setOpts({ ...opts, [k]: !opts[k] });
+  const toggle = (k: "lowercase" | "uppercase" | "digits" | "symbols" | "avoid_ambiguous") => setOpts({ ...opts, [k]: !opts[k] });
   return (
     <div className="generator">
       <div className="gen-value mono">{value}</div>
@@ -947,6 +962,27 @@ function Generator({ onUse }: { onUse: (pw: string) => void }) {
               </label>
             ))}
           </div>
+          <label className="gen-text">
+            可用符号
+            <input
+              className="mono"
+              value={opts.symbol_set}
+              disabled={!opts.symbols}
+              placeholder="默认 !@#$%^&*-_=+?.,;:"
+              spellCheck={false}
+              onChange={(e) => setOpts({ ...opts, symbol_set: e.target.value })}
+            />
+          </label>
+          <label className="gen-text">
+            不使用的字符
+            <input
+              className="mono"
+              value={opts.exclude}
+              placeholder="例如 {}[]<>"
+              spellCheck={false}
+              onChange={(e) => setOpts({ ...opts, exclude: e.target.value })}
+            />
+          </label>
         </>
       ) : (
         <label className="slider">

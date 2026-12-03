@@ -3179,7 +3179,7 @@ dependencies = [
 
 [[package]]
 name = "pass100-cli"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "interprocess",
  "serde_json",
@@ -3188,7 +3188,7 @@ dependencies = [
 
 [[package]]
 name = "pass100-desktop"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "base64 0.23.1",
  "interprocess",

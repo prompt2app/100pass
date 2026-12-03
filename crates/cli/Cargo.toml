@@ -3,7 +3,7 @@ name = "pass100-cli"
 description = "100Pass command-line tool: read items from the running 100Pass desktop app"
 edition.workspace = true
 license.workspace = true
-version = "0.1.10"
+version = "0.1.11"
 
 [[bin]]
 name = "pass100-cli"

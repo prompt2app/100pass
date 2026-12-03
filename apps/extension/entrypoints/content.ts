@@ -766,42 +766,107 @@ function run() {
 
   // ---------- save after login ----------
 
+  // What the user typed into each password box. Some pages clear or encrypt the box when the login
+  // button is pressed, so the typed value is the one to save.
+  const typedPw = new WeakMap<HTMLInputElement, string>();
+  const valueOf = (p: HTMLInputElement) => typedPw.get(p) ?? p.value;
+  // The latest typed login, for pages that log in without a form or a recognisable button (div buttons,
+  // AJAX): offered when the page leaves or the password box goes away.
+  let typed: { pw: HTMLInputElement; username: string; password: string } | null = null;
+  let sentKey = "";
+
   let lastCapture = 0;
-  function capture(form: ParentNode | null) {
-    const pw = passwordFields(form ?? document).find((p) => p.value);
-    if (!pw) return;
-    // Sign-up / change-password forms: use the last (new / confirm) password field.
-    const all = passwordFields(pw.form ?? document).filter((p) => p.value);
-    const password = (all.length >= 2 ? all.at(-1)?.value : undefined) ?? pw.value;
-    const username = usernameFor(pw)?.value ?? "";
-    if (Date.now() - lastCapture < 500) return;
+  function sendCandidate(username: string, password: string) {
+    if (!password) return;
     // Our own submit just used these credentials: don't offer to save them again.
     if (autoSubmit && Date.now() < autoSubmit.until && username === autoSubmit.username && password === autoSubmit.password) return;
+    const key = `${username}\n${password}`;
+    if (Date.now() - lastCapture < 500 && key === sentKey) return;
     lastCapture = Date.now();
+    sentKey = key;
     send({ type: "save-candidate", username, password }).catch(() => {});
   }
+  function capture(form: ParentNode | null) {
+    const pw = passwordFields(form ?? document).find((p) => valueOf(p));
+    if (!pw) return;
+    // Sign-up / change-password forms: use the last (new / confirm) password field.
+    const all = passwordFields(pw.form ?? document).filter((p) => valueOf(p));
+    const password = (all.length >= 2 ? valueOf(all.at(-1)!) : undefined) ?? valueOf(pw);
+    const username = usernameFor(pw)?.value ?? "";
+    sendCandidate(username, password);
+  }
+  /** Offer the typed login if nothing was captured for it yet. */
+  function flushTyped() {
+    if (!typed || !typed.password) return;
+    if (`${typed.username}\n${typed.password}` === sentKey) return;
+    sendCandidate(typed.username, typed.password);
+  }
 
-  document.addEventListener("submit", (e) => capture(e.target as HTMLFormElement), true);
   document.addEventListener(
-    "click",
+    "input",
     (e) => {
-      const b = (e.target as HTMLElement | null)?.closest?.("button, input[type=submit], [role=button], a");
-      if (!b) return;
-      const text = (b.textContent ?? "") + ((b as HTMLInputElement).value ?? "");
-      const scope = (b as HTMLButtonElement).form ?? b.closest("form") ?? document;
-      if ((b as HTMLButtonElement).type === "submit" || /登录|登 录|log ?in|sign ?in|continue|下一步|提交|注册|sign ?up/i.test(text)) {
-        if (passwordFields(scope).some((p) => p.value)) capture(scope);
+      const t = e.target;
+      if (!e.isTrusted || !(t instanceof HTMLInputElement)) return;
+      if (t.type === "password") {
+        if (isOtpField(t)) return;
+        typedPw.set(t, t.value);
+        typed = { pw: t, username: usernameFor(t)?.value ?? "", password: t.value };
+      } else if (typed && typed.pw.isConnected && usernameFor(typed.pw) === t) {
+        typed.username = t.value;
       }
     },
     true,
   );
+
+  const SAVE_BTN_RE = /登录|登 录|登陆|进入|确定|确认|立即|继续|log ?in|sign ?in|continue|下一步|next|提交|submit|注册|sign ?up/i;
+  /** The button a press landed on: a real button, or a div / span styled as one (cursor: pointer). */
+  function pressedButton(t: EventTarget | null): HTMLElement | null {
+    let e = t instanceof Element ? (t as HTMLElement) : null;
+    for (let i = 0; e && i < 5; e = e.parentElement, i++) {
+      if (e.matches("input")) return null;
+      if (e.matches("button, input[type=submit], [role=button], a")) return e;
+      if (getComputedStyle(e).cursor === "pointer") return e;
+    }
+    return null;
+  }
+  // pointerdown comes before the page's click handler can clear the password box.
+  const onPress = (e: Event) => {
+    const b = pressedButton(e.target);
+    if (!b) return;
+    const text = ((b.textContent ?? "") + ((b as HTMLInputElement).value ?? "")).trim();
+    const scope = (b as HTMLButtonElement).form ?? b.closest("form") ?? document;
+    const isSubmit = (b as HTMLButtonElement).type === "submit";
+    if (isSubmit || (text.length <= 20 && SAVE_BTN_RE.test(text))) {
+      if (passwordFields(scope).some((p) => valueOf(p))) capture(scope);
+    }
+  };
+  document.addEventListener("submit", (e) => capture(e.target as HTMLFormElement), true);
+  document.addEventListener("pointerdown", onPress, true);
+  document.addEventListener("click", onPress, true);
   document.addEventListener(
     "keydown",
     (e) => {
-      if (e.key === "Enter" && e.target instanceof HTMLInputElement && e.target.type === "password") capture(e.target.form);
+      if (e.key === "Enter" && e.target instanceof HTMLInputElement && (e.target.type === "password" || typed)) {
+        capture(e.target.type === "password" ? e.target.form : null);
+      }
     },
     true,
   );
+  // The page navigates away, or an SPA swaps the login box out, without any of the above firing.
+  window.addEventListener("pagehide", flushTyped, true);
+  new MutationObserver(() => {
+    if (typed && (!typed.pw.isConnected || !visible(typed.pw))) {
+      // Re-rendered (same login still on screen): follow the new box instead of offering early.
+      const again = passwordFields().find((p) => p.value === typed!.password);
+      if (again) {
+        typedPw.set(again, typed.password);
+        typed.pw = again;
+        return;
+      }
+      flushTyped();
+      typed = null;
+    }
+  }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["style", "class", "hidden"] });
 
   async function showSaveBar() {
     if (!isTop || root.querySelector(".bar")) return;

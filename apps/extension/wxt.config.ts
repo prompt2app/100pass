@@ -9,7 +9,7 @@ export default defineConfig({
   manifest: {
     name: "100Pass",
     description: "100Pass 密码管理器的浏览器插件：在网页上自动填充和保存密码。需要配合 100Pass 桌面 App 使用。",
-    version: "0.1.8",
+    version: "0.1.9",
     permissions: ["nativeMessaging", "storage", "activeTab", "tabs"],
     action: { default_title: "100Pass" },
     // Stores refuse a "key" and assign their own ID: `pnpm zip:store` builds without it.

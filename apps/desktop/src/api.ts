@@ -69,6 +69,8 @@ export interface PasswordOptions {
   digits: boolean;
   symbols: boolean;
   avoid_ambiguous: boolean;
+  symbol_set: string;
+  exclude: string;
 }
 
 export interface TotpCode {

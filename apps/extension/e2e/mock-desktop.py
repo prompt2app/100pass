@@ -93,6 +93,16 @@ def handle(req):
         log({"cmd": "fill", "url": url, "ok": True, "id": item["id"]})
         # The fixture "secret" is the code itself: a fixed 6-digit TOTP for the test.
         return {"ok": True, "username": item["username"], "password": item["password"], "totp": item["totp"] or None}
+    if cmd == "generate":
+        import secrets, string
+        o = {"length": 20, "lowercase": True, "uppercase": True, "digits": True, "symbols": True, "symbol_set": "", "exclude": ""}
+        o.update(req.get("options") or {})
+        pool = "".join(s for on, s in [(o["lowercase"], string.ascii_lowercase), (o["uppercase"], string.ascii_uppercase),
+                                       (o["digits"], string.digits), (o["symbols"], o["symbol_set"] or "!@#$%^&*-_=+?.,;:")] if on)
+        pool = "".join(c for c in pool if c not in o["exclude"])
+        if not pool:
+            return {"ok": False, "error": "choose at least one character set"}
+        return {"ok": True, "password": "".join(secrets.choice(pool) for _ in range(int(o["length"])))}
     if cmd == "check_save":
         u = req.get("username", "").strip().lower()
         same = [i for i in ITEMS if any(match_score(x, url) for x in i["urls"]) and i["username"].strip().lower() == u]
@@ -102,7 +112,8 @@ def handle(req):
     if cmd == "save":
         ITEMS.append({"id": "it-saved-%d" % len(ITEMS), "title": req.get("title") or "saved", "username": req.get("username", ""),
                       "password": req.get("password", ""), "urls": [url], "kind": "login", "totp": ""})
-        log({"cmd": "save", "url": url, "ok": True})
+        # Length only (never the password): lets tests tell a typed password from a page-encrypted one.
+        log({"cmd": "save", "url": url, "ok": True, "username": req.get("username", ""), "pwlen": len(req.get("password", ""))})
         return {"ok": True, "action": "created", "id": ITEMS[-1]["id"]}
     if cmd == "search":
         q = req.get("query", "").strip().lower()

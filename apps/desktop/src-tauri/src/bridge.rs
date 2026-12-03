@@ -51,6 +51,9 @@ struct Request {
     password: String,
     #[serde(default)]
     title: String,
+    /// Generator rules from the popup; older extensions don't send them.
+    #[serde(default)]
+    options: Option<PasswordOptions>,
 }
 
 /// A login waiting for the vault to unlock. The password is wiped from memory when dropped.
@@ -137,7 +140,7 @@ fn handle(app: &AppHandle, req: Request) -> Result<Value, String> {
         return Ok(json!({"ok": true}));
     }
     if req.cmd == "generate" {
-        let pw = generator::generate_password(&PasswordOptions::default()).map_err(|e| e.to_string())?;
+        let pw = generator::generate_password(&req.options.clone().unwrap_or_default()).map_err(|e| e.to_string())?;
         return Ok(json!({"ok": true, "password": pw}));
     }
 

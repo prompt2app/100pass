@@ -597,6 +597,18 @@ label.slider input {
   word-break: break-all;
   user-select: text;
 }
+.gen-text {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.gen-text input {
+  flex: 1;
+}
+.gen-text input:disabled {
+  opacity: 0.5;
+}
 .field-name {
   width: 160px;
 }
