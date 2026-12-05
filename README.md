@@ -1,5 +1,7 @@
 # 百密 100pass
 
+**中文** · [English](README.en.md) · [日本語](README.ja.md)
+
 **1Password 免费开源的替代品**：本地加密的密码管理器，一个主密码管住你所有的账号。
 
 - **桌面 App**（macOS / Windows）：存密码、搜索、生成强密码、两步验证码、密码检查、导入导出
