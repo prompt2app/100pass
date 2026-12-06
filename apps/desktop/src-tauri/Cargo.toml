@@ -1,6 +1,6 @@
 [package]
 name = "pass100-desktop"
-version = "0.1.12"
+version = "0.1.13"
 description = "100pass (百密) password manager"
 authors = ["100pass"]
 license = "AGPL-3.0-only"

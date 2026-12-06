@@ -14,7 +14,7 @@ export default defineConfig({
     default_locale: "en",
     name: "__MSG_extName__",
     description: "__MSG_extDescription__",
-    version: "0.1.10",
+    version: "0.1.11",
     permissions: ["nativeMessaging", "storage", "activeTab", "tabs"],
     action: { default_title: "100Pass" },
     // Stores refuse a "key" and assign their own ID: `pnpm zip:store` builds without it.
