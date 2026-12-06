@@ -197,6 +197,7 @@ function SetupScreen({ onCreated }: { onCreated: (accountKey: string) => void })
           {t("app.setup.again")}
           <input value={pw2} onChange={(e) => setPw2(e.target.value)} type="password" />
         </label>
+        <CapsLockHint />
         {error && <div className="error-text">{error}</div>}
         <button className="primary" disabled={busy}>
           {busy ? t("app.setup.generating") : t("app.setup.create")}
@@ -288,6 +289,7 @@ function UnlockScreen({ status, onUnlocked }: { status: Status; onUnlocked: (sav
           {t("app.common.masterPassword")}
           <input value={pw} onChange={(e) => setPw(e.target.value)} type="password" autoFocus />
         </label>
+        <CapsLockHint />
         {error && <div className="error-text">{error}</div>}
         <button className="primary" disabled={busy || !pw}>
           {busy ? t("app.unlock.busy") : t("app.btn.unlock")}
@@ -295,6 +297,28 @@ function UnlockScreen({ status, onUnlocked }: { status: Status; onUnlocked: (sav
       </form>
     </div>
   );
+}
+
+/**
+ * "大写锁定已打开" under password boxes. Replaces WebKit's own ⇪ badge inside the box (hidden in CSS), which is
+ * a black icon that can hardly be seen in dark mode.
+ */
+function CapsLockHint() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const f = (e: KeyboardEvent | MouseEvent) => {
+      if (typeof e.getModifierState === "function") setOn(e.getModifierState("CapsLock"));
+    };
+    window.addEventListener("keydown", f);
+    window.addEventListener("keyup", f);
+    window.addEventListener("mousedown", f);
+    return () => {
+      window.removeEventListener("keydown", f);
+      window.removeEventListener("keyup", f);
+      window.removeEventListener("mousedown", f);
+    };
+  }, []);
+  return on ? <div className="caps-hint">⇪ {t("app.capsLock")}</div> : null;
 }
 
 // ---------- main ----------
@@ -1868,6 +1892,7 @@ function SettingsView({ status, toast, onImported }: { status: Status; toast: To
           <input type="password" placeholder={t("app.password.new")} value={newPw} onChange={(e) => setNewPw(e.target.value)} />
           <StrengthBar password={newPw} />
           <input type="password" placeholder={t("app.password.again")} value={newPw2} onChange={(e) => setNewPw2(e.target.value)} />
+          <CapsLockHint />
           <button
             disabled={!oldPw || newPw.length < 8 || newPw !== newPw2}
             onClick={() =>

@@ -3,6 +3,7 @@
 const zh = {
   // language
   "app.lang.title": "语言",
+  "app.capsLock": "大写锁定已打开",
   "app.uiScale.title": "界面大小",
   "app.uiScale.hint": "⌘+ / ⌘- / ⌘0 也可调整",
   "app.uiScale.small": "小",
@@ -264,6 +265,7 @@ const zh = {
 
 const en: Record<string, string> = {
   "app.lang.title": "Language",
+  "app.capsLock": "Caps Lock is on",
   "app.uiScale.title": "Interface size",
   "app.uiScale.hint": "⌘+ / ⌘- / ⌘0 also adjust it",
   "app.uiScale.small": "Small",
@@ -509,6 +511,7 @@ const en: Record<string, string> = {
 
 const ja: Record<string, string> = {
   "app.lang.title": "言語",
+  "app.capsLock": "Caps Lock がオンです",
   "app.uiScale.title": "画面の大きさ",
   "app.uiScale.hint": "⌘+ / ⌘- / ⌘0 でも調整できます",
   "app.uiScale.small": "小",

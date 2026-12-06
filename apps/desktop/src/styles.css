@@ -177,6 +177,15 @@ label.slider input {
   color: var(--danger);
   font-size: 13px;
 }
+/* WebKit's caps-lock badge in password boxes is black on our dark theme: CapsLockHint shows it instead. */
+input::-webkit-caps-lock-indicator {
+  display: none !important;
+  visibility: hidden;
+}
+.caps-hint {
+  color: var(--text-2);
+  font-size: 13px;
+}
 .row {
   display: flex;
   gap: 8px;
