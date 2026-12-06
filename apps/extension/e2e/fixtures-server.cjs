@@ -410,21 +410,26 @@ document.getElementById("ok").onclick = function () {
   // A checkout whose address / contact section is separate from the card (no form, placeholders only,
   // "City, State" a select filled from the ZIP), as on some US stores.
   "/checkout-sections": (h) => {
+    // Every box deep in wrapper divs, as on big stores' checkouts.
+    const deep = (x) => "<div><div><div><div><div><div><div><div>" + x + "</div></div></div></div></div></div></div></div>";
     const card = new URLSearchParams(h.search).get("frames")
       ? ["number", "exp", "cvc"].map((k) => `<iframe id="f-${k}" src="http://js.payframe.localhost:${h.port}/pf?f=${k}" style="width:320px;height:46px"></iframe>`).join("")
-      : `<input id="cn" placeholder="Card Number"><input id="ce" placeholder="Expiration MM/YY"><input id="cv" placeholder="Security Code">`;
+      : deep(`<input id="cn" placeholder="Card Number">`) + deep(`<input id="ce" placeholder="Expiration MM/YY">`) + deep(`<input id="cv" placeholder="Security Code">`);
     return page(
       "checkout-sections",
-      `<main><div><div><div><div class="section"><h3>Shipping Address</h3>
-  <div><div><input id="s1" placeholder="Street Address"></div></div>
-  <div><div><input id="s2" placeholder="Apartment, Suite, Building (Optional)"></div></div>
-  <div><div><input id="sz" placeholder="Zip Code" oninput="var c=document.getElementById('scs');if(this.value==='19801'){c.disabled=false;c.value='Wilmington, DE'}"></div>
-  <div><select id="scs" disabled><option value="">City, State</option><option>Wilmington, DE</option></select></div></div>
+      `<main><div class="section"><h3>Payment</h3>${card}</div>
+  <div class="section"><h3>Billing Address</h3>
+  ${deep('<label>Country/Region<input id="sk" value="United States" readonly></label>')}
+  ${deep('<label>First Name<input id="sf" value="Scott"></label>')}
+  ${deep('<label>Last Name<input id="sl" value="Lee"></label>')}
+  ${deep('<input id="s1" placeholder="Street Address">')}
+  ${deep('<input id="s2" placeholder="Apartment, Suite, Building (Optional)">')}
+  ${deep(`<input id="sz" placeholder="Zip Code" oninput="var c=document.getElementById('scs');if(this.value==='19801'){c.disabled=false;c.value='Wilmington, DE'}">`)}
+  ${deep('<select id="scs" disabled><option value="">City, State</option><option>Wilmington, DE</option></select>')}
   <h3>Contact Information</h3>
-  <div><div><input id="se" type="email" placeholder="Email Address"></div></div>
-  <div><div><input id="sp" type="tel" placeholder="Phone Number"></div></div></div></div></div></div></main>
-  <p>lots of text</p><p>more</p>
-  <div class="section"><h3>Payment</h3><div><div>${card}</div></div><button>Place order</button></div>`,
+  ${deep('<input id="se" type="email" placeholder="Email Address">')}
+  ${deep('<input id="sp" type="tel" placeholder="Phone Number">')}</div>
+  <button>Place order</button></main>`,
     );
   },
   // Stripe-style: every card box in its own small cross-site iframe.

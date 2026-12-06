@@ -376,11 +376,15 @@ function run() {
     if (b instanceof HTMLInputElement && !["text", "tel", "email", "number", ""].includes(b.type)) return null;
     const r = addrHint(b as CardBox);
     if (!r || !["street", "line2", "city", "province", "district", "postal", "country", "tel"].includes(r)) return null;
-    const billing = /\bbilling\b/i.test(b.getAttribute("autocomplete") ?? "");
-    // Also any other address form on the page (a checkout's separate address / contact section): the
-    // card's mailing address goes into its empty boxes.
-    return billing || nearCardNumber(b as CardBox) || inAddressForm(b as CardBox) ? r : null;
+    // Only asked for while filling a card the user picked: every address / phone box of the page counts
+    // (checkouts put the billing / shipping / contact sections far from the card, deep in wrappers).
+    return r;
   }
+
+  /** This frame has billing boxes to fill: marked billing ones, or a street box (an address section). */
+  const hasBillingBoxes = () =>
+    streetBoxes().length > 0 ||
+    [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")].some((b) => billingRole(b) && /\bbilling\b/i.test(b.getAttribute("autocomplete") ?? ""));
 
   /** Fill the card's billing address into the empty billing boxes. Returns how many were filled. */
   function fillBilling(a: Billing, scope: ParentNode): number {
@@ -1449,8 +1453,8 @@ function run() {
         // Also frames that only hold billing boxes (Stripe puts the ZIP in its own iframe).
         if (
           [...cardBoxes().values()].flat().some(cardShown) ||
-          // and frames with an address form (card in an iframe, address section on the page itself).
-          [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")].some((b) => billingRole(b))
+          // and frames with an address section (card in an iframe, address on the page itself).
+          hasBillingBoxes()
         )
           send({ type: "card-here", id: msg.id, probe: msg.probe }).catch(() => {});
         break;
