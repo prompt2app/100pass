@@ -116,6 +116,7 @@ const zh = {
   "app.list.empty": "没有找到",
   "app.list.trashEmpty": "回收站是空的",
   "app.list.noItems": "还没有条目，点 ＋ 新建，或到「设置」导入",
+  "app.list.newKind": "＋ 新建{kind}",
   "app.detail.pick": "选择一个条目",
 
   // item view
@@ -152,8 +153,9 @@ const zh = {
   "app.editor.pasteParse": "📋 粘贴识别",
   "app.editor.pastePlaceholder": "把整段文字粘贴到这里，例如：\n街道：123 River Road\n城市：Wilmington\n州：Delaware\n邮编：19801\n电话：302-555-1234",
   "app.editor.pasteApply": "识别并填入",
-  "app.editor.pasteIsAddress": "这段是地址，请在「身份信息」里粘贴识别",
-  "app.editor.pasteIsCard": "这段是银行卡信息，请在「银行卡」里粘贴识别",
+  "app.editor.pasteIsAddress": "这段是地址：请点列表上方的「＋」，选「身份信息」新建，再粘贴识别",
+  "app.editor.pastePlaceholderCard": "把整段文字粘贴到这里，例如：\n卡号：6222 0200 0000 0004\n有效期：08/29\n安全码：123\n持卡人：张三",
+  "app.editor.pasteIsCard": "这段是银行卡信息：请点列表上方的「＋」，选「银行卡」新建，再粘贴识别",
   "app.editor.pasteDone": "已填入 {n} 项，请核对",
   "app.editor.pasteNone": "没有认出可以填的内容，每行请写成「名称：内容」",
 
@@ -363,6 +365,7 @@ const en: Record<string, string> = {
   "app.list.empty": "No results",
   "app.list.trashEmpty": "Trash is empty",
   "app.list.noItems": "No items yet. Click ＋ to create one, or import from Settings.",
+  "app.list.newKind": "＋ New {kind}",
   "app.detail.pick": "Select an item",
 
   "app.item.unfavorite": "Remove from Favorites",
@@ -397,8 +400,9 @@ const en: Record<string, string> = {
   "app.editor.pasteParse": "📋 Paste & fill",
   "app.editor.pastePlaceholder": "Paste the whole text here, for example:\nStreet: 123 River Road\nCity: Wilmington\nState: Delaware\nZIP: 19801\nPhone: 302-555-1234",
   "app.editor.pasteApply": "Fill in",
-  "app.editor.pasteIsAddress": "This is an address. Paste it into an Identity item.",
-  "app.editor.pasteIsCard": "This is card information. Paste it into a Card item.",
+  "app.editor.pasteIsAddress": "This is an address: click ＋ above the list, choose Identity, then paste it there.",
+  "app.editor.pastePlaceholderCard": "Paste the whole text here, for example:\nCard number: 4111 1111 1111 1111\nExpiry: 08/29\nCVC: 123\nName on card: Scott Lee",
+  "app.editor.pasteIsCard": "This is card information: click ＋ above the list, choose Card, then paste it there.",
   "app.editor.pasteDone": "Filled in {n} fields. Please check them.",
   "app.editor.pasteNone": "Nothing recognised. Write each line as 'Label: value'.",
 
@@ -602,6 +606,7 @@ const ja: Record<string, string> = {
   "app.list.empty": "見つかりません",
   "app.list.trashEmpty": "ゴミ箱は空です",
   "app.list.noItems": "アイテムがまだありません。＋ をクリックして作成するか、「設定」からインポートしてください。",
+  "app.list.newKind": "＋ {kind}を新規作成",
   "app.detail.pick": "アイテムを選択してください",
 
   "app.item.unfavorite": "お気に入りから削除",
@@ -636,8 +641,9 @@ const ja: Record<string, string> = {
   "app.editor.pasteParse": "📋 貼り付けて入力",
   "app.editor.pastePlaceholder": "テキスト全体をここに貼り付けてください。例：\n郵便番号：100-0001\n都道府県：東京都\n市区町村：千代田区\n番地：千代田1-1\n電話：03-1234-5678",
   "app.editor.pasteApply": "認識して入力",
-  "app.editor.pasteIsAddress": "これは住所です。「個人情報」の項目に貼り付けてください。",
-  "app.editor.pasteIsCard": "これはカード情報です。「カード」の項目に貼り付けてください。",
+  "app.editor.pasteIsAddress": "これは住所です。一覧の上の「＋」から「個人情報」を新規作成し、そこに貼り付けてください。",
+  "app.editor.pastePlaceholderCard": "テキスト全体をここに貼り付けてください。例：\nカード番号：4111 1111 1111 1111\n有効期限：08/29\nセキュリティコード：123\nカード名義人：山田太郎",
+  "app.editor.pasteIsCard": "これはカード情報です。一覧の上の「＋」から「カード」を新規作成し、そこに貼り付けてください。",
   "app.editor.pasteDone": "{n} 項目を入力しました。内容をご確認ください。",
   "app.editor.pasteNone": "入力できる内容が見つかりません。各行を「項目名：内容」の形式で書いてください。",
 

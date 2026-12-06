@@ -314,6 +314,7 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
   const searchRef = useRef<HTMLInputElement>(null);
 
   const filter = view.type === "list" ? view.filter : null;
+  const newKind = view.type === "list" && !view.filter.trash ? view.filter.kind ?? null : null;
   const reload = useCallback(async () => {
     try {
       setTags(await api.tags());
@@ -344,12 +345,13 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
         searchRef.current?.focus();
       } else if (mod && e.key.toLowerCase() === "n") {
         e.preventDefault();
-        setEditing({ id: null, data: emptyItem("login") });
+        // ⌘N creates the kind of the category on screen (银行卡, 身份信息 ...), else a login.
+        setEditing({ id: null, data: emptyItem(newKind ?? "login") });
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [lock]);
+  }, [lock, newKind]);
 
   const go = (v: View) => {
     setView(v);
@@ -426,7 +428,10 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
                 onChange={(e) => setQuery(e.target.value)}
               />
               {!view.filter.trash && (
-                <NewItemButton onPick={(k) => { setSelected(null); setEditing({ id: null, data: emptyItem(k) }); }} />
+                <NewItemButton
+                  kind={view.filter.kind ?? null}
+                  onPick={(k) => { setSelected(null); setEditing({ id: null, data: emptyItem(k) }); }}
+                />
               )}
             </div>
             {view.filter.trash && items.length > 0 && (
@@ -463,7 +468,17 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
                 </li>
               ))}
               {items.length === 0 && (
-                <li className="empty">{query ? t("app.list.empty") : view.filter.trash ? t("app.list.trashEmpty") : t("app.list.noItems")}</li>
+                <li className="empty">
+                  {query ? t("app.list.empty") : view.filter.trash ? t("app.list.trashEmpty") : t("app.list.noItems")}
+                  {!query && !view.filter.trash && view.filter.kind && (
+                    <button
+                      className="link block"
+                      onClick={() => { setSelected(null); setEditing({ id: null, data: emptyItem(view.filter.kind!) }); }}
+                    >
+                      {t("app.list.newKind", { kind: kindLabel[view.filter.kind] })}
+                    </button>
+                  )}
+                </li>
               )}
             </ul>
           </section>
@@ -520,11 +535,16 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
   );
 }
 
-function NewItemButton({ onPick }: { onPick: (k: ItemKind) => void }) {
+/** ＋: a menu of kinds; inside a kind's category (银行卡, 身份信息 ...) it creates that kind directly. */
+function NewItemButton({ onPick, kind }: { onPick: (k: ItemKind) => void; kind: ItemKind | null }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="new-btn">
-      <button className="primary icon" onClick={() => setOpen(!open)} title={t("app.new.hint")}>
+      <button
+        className="primary icon"
+        onClick={() => (kind ? onPick(kind) : setOpen(!open))}
+        title={kind ? t("app.list.newKind", { kind: kindLabel[kind] }) : t("app.new.hint")}
+      >
         ＋
       </button>
       {open && (
@@ -1128,7 +1148,7 @@ function ItemEditor({
               <textarea
                 rows={6}
                 value={pasteText}
-                placeholder={t("app.editor.pastePlaceholder")}
+                placeholder={t(d.kind === "card" ? "app.editor.pastePlaceholderCard" : "app.editor.pastePlaceholder")}
                 onChange={(e) => setPasteText(e.target.value)}
                 // Pasting is the whole point: fill right away.
                 onPaste={(e) => {
