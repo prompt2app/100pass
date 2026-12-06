@@ -409,14 +409,17 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
           >
             <span className="nav-label"><NavIcon name="trash" />{t("app.nav.trash")}</span>
           </button>
-          <button className={view.type === "settings" ? "active" : ""} onClick={() => go({ type: "settings" })}>
-            <span className="nav-label"><NavIcon name="settings" />{t("app.nav.settings")}</span>
-          </button>
         </nav>
         <UpdateBanner />
-        <button className="lock-btn" onClick={lock} title={t("app.lock.hint")}>
-          <IconLock /> {t("app.btn.lock")}
-        </button>
+        {/* Bottom row: 设置 and 锁定 side by side (both seldom used; settings at the bottom-left as usual). */}
+        <div className="side-foot">
+          <button className={`lock-btn${view.type === "settings" ? " active" : ""}`} onClick={() => go({ type: "settings" })}>
+            <NavIcon name="settings" /> {t("app.nav.settings")}
+          </button>
+          <button className="lock-btn" onClick={lock} title={t("app.lock.hint")}>
+            <IconLock /> {t("app.btn.lock")}
+          </button>
+        </div>
       </aside>
 
       {view.type === "list" && (

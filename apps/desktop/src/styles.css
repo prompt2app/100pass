@@ -345,8 +345,20 @@ label.slider input {
   color: var(--text-2);
   font-size: 12px;
 }
-.lock-btn {
+.side-foot {
+  display: flex;
+  gap: 8px;
   margin-top: 10px;
+}
+.side-foot .lock-btn {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+.side-foot .lock-btn.active {
+  background: var(--accent-2);
+  color: var(--accent);
+  border-color: var(--accent-2);
 }
 
 .list {
