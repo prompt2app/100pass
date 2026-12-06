@@ -790,3 +790,7 @@ code {
   font-size: 15px; padding: 0 4px; cursor: pointer;
 }
 .update-banner .primary { width: 100%; }
+
+/* 粘贴识别: paste "街道：… / 城市：…" text into a card / identity. */
+.paste-parse { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.paste-parse textarea { width: 100%; box-sizing: border-box; }

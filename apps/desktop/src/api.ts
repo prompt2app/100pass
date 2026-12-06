@@ -244,10 +244,16 @@ const ALIASES: Partial<Record<ItemKind, Record<string, string>>> = {
     "身份证号": "id_number", "身份证": "id_number", "证件号": "id_number", "id number": "id_number",
     "手机": "phone", "手机号": "phone", "电话": "phone", "默认电话": "phone", "phone": "phone", "mobile": "phone", "電話番号": "phone", "電話": "phone",
     "邮箱": "email", "电子邮件": "email", "电子邮箱": "email", "e-mail": "email", "メール": "email", "メールアドレス": "email",
-    "国家": "country", "国家/地区": "country", "省": "province", "省份": "province", "state": "province", "都道府県": "province",
-    "市": "city", "城市": "city", "市区町村": "city", "区": "district", "区县": "district",
-    "地址": "address", "详细地址": "address", "street": "address", "住所": "address",
-    "邮编": "postal_code", "邮政编码": "postal_code", "zip": "postal_code", "postal code": "postal_code", "郵便番号": "postal_code",
+    "收货人": "full_name", "收件人": "full_name", "联系人": "full_name", "recipient": "full_name", "お名前": "full_name",
+    "联系电话": "phone", "手机号码": "phone", "电话号码": "phone", "tel": "phone", "telephone": "phone", "phone number": "phone", "携帯電話": "phone",
+    "email address": "email", "邮件": "email",
+    "国家": "country", "国家/地区": "country", "国家或地区": "country", "country": "country", "country/region": "country", "国": "country",
+    "省": "province", "省份": "province", "州": "province", "省/州": "province", "州/省": "province", "state": "province", "province": "province", "region": "province", "state/province": "province", "都道府県": "province",
+    "市": "city", "城市": "city", "city": "city", "town": "city", "市区町村": "city",
+    "区": "district", "区县": "district", "区/县": "district", "县": "district", "district": "district", "county": "district",
+    "地址": "address", "详细地址": "address", "街道": "address", "街道地址": "address", "收货地址": "address", "street": "address", "street address": "address",
+    "address": "address", "address line 1": "address", "住所": "address", "番地": "address",
+    "邮编": "postal_code", "邮政编码": "postal_code", "zip": "postal_code", "zip code": "postal_code", "zipcode": "postal_code", "postal code": "postal_code", "postcode": "postal_code", "郵便番号": "postal_code",
   },
 };
 
@@ -336,6 +342,33 @@ export function cardBrandOf(n: string): string | null {
   if (p4 === 6011 || p2 === 65 || (p4 >= 6440 && p4 <= 6499)) return "Discover";
   if (p2 === 36 || p2 === 38 || p2 === 39 || (p4 >= 3000 && p4 <= 3059)) return "Diners Club";
   return null;
+}
+
+/**
+ * Pasted text like "街道：123 River Road\n城市：Wilmington\n州：Delaware" → { address: ..., city: ..., province: ... }.
+ * Lines are "label: value" (Chinese or ASCII colon, or a tab); labels go through the same aliases as imports.
+ * Lines without a known label are recognised by shape where that is safe: e-mail, phone, postal code, card number.
+ */
+export function parseLabeledText(kind: ItemKind, text: string): Record<string, string> {
+  const fixed: readonly string[] = kind === "card" ? CARD_FIELDS : kind === "identity" ? IDENTITY_FIELDS : [];
+  const out: Record<string, string> = {};
+  const lines = text.split(/\r?\n|[;；]/).map((l) => l.trim()).filter(Boolean);
+  const loose: string[] = [];
+  for (const line of lines) {
+    const m = line.match(/^([^:：\t]{1,24})\s*[:：\t]\s*(.+)$/);
+    const name = m ? canonicalField(kind, m[1].trim()) : "";
+    if (m && fixed.includes(name) && !out[name]) out[name] = m[2].trim();
+    else loose.push(m ? m[2].trim() : line);
+  }
+  for (const v of loose) {
+    const digits = v.replace(/[\s-]/g, "");
+    if (kind === "identity" && !out.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) out.email = v;
+    else if (kind === "identity" && !out.phone && /^\+?[\d\s()-]{7,}$/.test(v) && digits.replace(/[()+]/g, "").length >= 7) out.phone = v;
+    else if (kind === "card" && !out.number && /^\d{12,19}$/.test(digits)) out.number = digits;
+  }
+  if (out.number) out.number = out.number.replace(/[\s-]/g, "");
+  if (out.expiry) out.expiry = formatExpiry(out.expiry);
+  return out;
 }
 
 /** Fields worth saving: fixed fields left empty are dropped again. */

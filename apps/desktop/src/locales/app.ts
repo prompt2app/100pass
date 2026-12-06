@@ -149,6 +149,11 @@ const zh = {
   "app.editor.tagsPlaceholder": "工作, 服务器",
   "app.editor.favorite": "收藏",
   "app.editor.needTitle": "请填写标题",
+  "app.editor.pasteParse": "📋 粘贴识别",
+  "app.editor.pastePlaceholder": "把整段文字粘贴到这里，例如：\n街道：123 River Road\n城市：Wilmington\n州：Delaware\n邮编：19801\n电话：302-555-1234",
+  "app.editor.pasteApply": "识别并填入",
+  "app.editor.pasteDone": "已填入 {n} 项，请核对",
+  "app.editor.pasteNone": "没有认出可以填的内容，每行请写成「名称：内容」",
 
   // password generator
   "app.gen.chars": "随机字符",
@@ -387,6 +392,11 @@ const en: Record<string, string> = {
   "app.editor.tagsPlaceholder": "Work, Servers",
   "app.editor.favorite": "Favorite",
   "app.editor.needTitle": "Enter a title",
+  "app.editor.pasteParse": "📋 Paste & fill",
+  "app.editor.pastePlaceholder": "Paste the whole text here, for example:\nStreet: 123 River Road\nCity: Wilmington\nState: Delaware\nZIP: 19801\nPhone: 302-555-1234",
+  "app.editor.pasteApply": "Fill in",
+  "app.editor.pasteDone": "Filled in {n} fields. Please check them.",
+  "app.editor.pasteNone": "Nothing recognised. Write each line as 'Label: value'.",
 
   "app.gen.chars": "Random characters",
   "app.gen.words": "Word combination",
@@ -619,6 +629,11 @@ const ja: Record<string, string> = {
   "app.editor.tagsPlaceholder": "仕事, サーバー",
   "app.editor.favorite": "お気に入り",
   "app.editor.needTitle": "タイトルを入力してください",
+  "app.editor.pasteParse": "📋 貼り付けて入力",
+  "app.editor.pastePlaceholder": "テキスト全体をここに貼り付けてください。例：\n郵便番号：100-0001\n都道府県：東京都\n市区町村：千代田区\n番地：千代田1-1\n電話：03-1234-5678",
+  "app.editor.pasteApply": "認識して入力",
+  "app.editor.pasteDone": "{n} 項目を入力しました。内容をご確認ください。",
+  "app.editor.pasteNone": "入力できる内容が見つかりません。各行を「項目名：内容」の形式で書いてください。",
 
   "app.gen.chars": "ランダムな文字",
   "app.gen.words": "単語の組み合わせ",

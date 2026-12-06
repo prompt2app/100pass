@@ -28,6 +28,7 @@ import {
   groupDigits,
   IDENTITY_FIELDS,
   normalizeFields,
+  parseLabeledText,
   Issue,
   Item,
   ItemData,
@@ -1069,6 +1070,19 @@ function ItemEditor({
   const fixedNames: readonly string[] = d.kind === "card" ? CARD_FIELDS : d.kind === "identity" ? IDENTITY_FIELDS : [];
   // Each hidden box of a card / identity has its own 显示 button.
   const [shown, setShown] = useState<Set<string>>(() => new Set(isNew ? [...fixedNames] : []));
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+  /** Fill the fixed boxes from pasted "街道：… / 城市：…" text. */
+  const applyPaste = (text: string) => {
+    const found = parseLabeledText(d.kind, text);
+    const names = Object.keys(found);
+    if (!names.length) return toast(t("app.editor.pasteNone"), true);
+    setD((p) => ({ ...p, fields: p.fields.map((f) => (found[f.name] != null ? { ...f, value: found[f.name] } : f)) }));
+    setShown((p) => new Set([...p, ...names]));
+    toast(t("app.editor.pasteDone", { n: names.length }));
+    setPasteText("");
+    setPasteOpen(false);
+  };
   const toggleShown = (name: string) => setShown((p) => (p.has(name) ? new Set([...p].filter((x) => x !== name)) : new Set([...p, name])));
   const isFixed = (f: Field) => fixedNames.includes(f.name) || (d.kind === "card" && f.name === "brand");
   const [showPw, setShowPw] = useState(isNew);
@@ -1099,6 +1113,35 @@ function ItemEditor({
         {t("app.editor.title")}
         <input value={d.title} onChange={(e) => set("title", e.target.value)} autoFocus placeholder={d.kind === "login" ? t("app.editor.titlePlaceholder") : ""} />
       </label>
+      {fixedNames.length > 0 && (
+        <div className="paste-parse">
+          <button type="button" className="link" onClick={() => setPasteOpen(!pasteOpen)}>
+            {t("app.editor.pasteParse")}
+          </button>
+          {pasteOpen && (
+            <>
+              <textarea
+                rows={6}
+                value={pasteText}
+                placeholder={t("app.editor.pastePlaceholder")}
+                onChange={(e) => setPasteText(e.target.value)}
+                // Pasting is the whole point: fill right away.
+                onPaste={(e) => {
+                  const text = e.clipboardData.getData("text");
+                  if (text.trim()) {
+                    e.preventDefault();
+                    applyPaste(text);
+                  }
+                }}
+                autoFocus
+              />
+              <button type="button" className="small" onClick={() => applyPaste(pasteText)} disabled={!pasteText.trim()}>
+                {t("app.editor.pasteApply")}
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {d.kind === "login" && (
         <>
           <label>
