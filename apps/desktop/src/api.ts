@@ -253,7 +253,7 @@ const ALIASES: Partial<Record<ItemKind, Record<string, string>>> = {
     "省": "province", "省份": "province", "州": "province", "省/州": "province", "州/省": "province", "state": "province", "province": "province", "region": "province", "state/province": "province", "都道府県": "province",
     "市": "city", "城市": "city", "city": "city", "town": "city", "市区町村": "city",
     "区": "district", "区县": "district", "区/县": "district", "县": "district", "district": "district", "county": "district",
-    "地址": "address", "详细地址": "address", "街道": "address", "街道地址": "address", "收货地址": "address", "street": "address", "street address": "address",
+    "地址": "address", "详细地址": "address", "街道": "address", "街道地址": "address", "收货地址": "address", "邮寄地址": "address", "账单地址": "address", "street": "address", "street address": "address",
     "address": "address", "address line 1": "address", "住所": "address", "番地": "address",
     "邮编": "postal_code", "邮政编码": "postal_code", "zip": "postal_code", "zip code": "postal_code", "zipcode": "postal_code", "postal code": "postal_code", "postcode": "postal_code", "郵便番号": "postal_code",
   },
