@@ -354,10 +354,21 @@ export function parseLabeledText(kind: ItemKind, text: string): Record<string, s
   const out: Record<string, string> = {};
   const lines = text.split(/\r?\n|[;；]/).map((l) => l.trim()).filter(Boolean);
   const loose: string[] = [];
+  // Known labels, longest first, so "卡号 6222 …" / "Card number 4111 …" work without a colon too.
+  const labels = [...Object.keys(ALIASES[kind] ?? {}), ...fixed].sort((a, b) => b.length - a.length);
   for (const line of lines) {
-    const m = line.match(/^([^:：\t]{1,24})\s*[:：\t]\s*(.+)$/);
-    const name = m ? canonicalField(kind, m[1].trim()) : "";
-    if (m && fixed.includes(name) && !out[name]) out[name] = m[2].trim();
+    const m = line.match(/^([^:：=\t]{1,24})\s*[:：=\t]\s*(.+)$/);
+    let name = m ? canonicalField(kind, m[1].trim()) : "";
+    let value = m ? m[2].trim() : "";
+    if (!fixed.includes(name)) {
+      const lower = line.toLowerCase();
+      const label = labels.find((l) => lower.startsWith(l) && /^[\s:：=\-—]/.test(line.slice(l.length)));
+      if (label) {
+        name = canonicalField(kind, label);
+        value = line.slice(label.length).replace(/^[\s:：=\-—]+/, "").trim();
+      }
+    }
+    if (fixed.includes(name) && value && !out[name]) out[name] = value;
     else loose.push(m ? m[2].trim() : line);
   }
   for (const v of loose) {

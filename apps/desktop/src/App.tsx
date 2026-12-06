@@ -1076,7 +1076,12 @@ function ItemEditor({
   const applyPaste = (text: string) => {
     const found = parseLabeledText(d.kind, text);
     const names = Object.keys(found);
-    if (!names.length) return toast(t("app.editor.pasteNone"), true);
+    if (!names.length) {
+      // Pasted into the wrong kind of item: say where it belongs.
+      const other = d.kind === "card" ? "identity" : "card";
+      if (Object.keys(parseLabeledText(other, text)).length) return toast(t(other === "identity" ? "app.editor.pasteIsAddress" : "app.editor.pasteIsCard"), true);
+      return toast(t("app.editor.pasteNone"), true);
+    }
     setD((p) => ({ ...p, fields: p.fields.map((f) => (found[f.name] != null ? { ...f, value: found[f.name] } : f)) }));
     setShown((p) => new Set([...p, ...names]));
     toast(t("app.editor.pasteDone", { n: names.length }));
