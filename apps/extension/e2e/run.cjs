@@ -836,6 +836,47 @@ async function cardBilling(env) {
   await page.close();
 }
 
+// 33b. The address / contact section is apart from the card (no form, placeholders only): filling the card
+// also fills it with the card's mailing address; the ZIP sets "City, State"; email stays empty.
+async function cardAddressSection(env) {
+  const page = await env.context.newPage();
+  await page.goto(`${SHOP}/checkout-sections`);
+  await page.click("#cn");
+  const top = page.mainFrame();
+  check("card-section: menu opens", await waitMenu(top));
+  await clickMenuItem(top);
+  check("card-section: card filled", !!(await waitFor(async () => (await valueOf(top, "#cn")) === "4111111111111111", 4000)));
+  check("card-section: street", (await valueOf(top, "#s1")) === "123 River Road", `got ${await valueOf(top, "#s1")}`);
+  check("card-section: apartment left empty", (await valueOf(top, "#s2")) === "");
+  check("card-section: zip", (await valueOf(top, "#sz")) === "19801", `got ${await valueOf(top, "#sz")}`);
+  check("card-section: city/state from zip", (await valueOf(top, "#scs")) === "Wilmington, DE", `got ${await valueOf(top, "#scs")}`);
+  check("card-section: phone", (await valueOf(top, "#sp")) === "302-555-1234", `got ${await valueOf(top, "#sp")}`);
+  check("card-section: email left empty", (await valueOf(top, "#se")) === "");
+  await page.close();
+}
+
+// 33c. Same, card boxes in Stripe-style iframes and the address on the page: the popup's 填充 fills both.
+async function cardAddressSectionFrames(env) {
+  const page = await env.context.newPage();
+  await page.goto(`${SHOP}/checkout-sections?frames=1`);
+  await page.bringToFront();
+  const fn = await waitFor(async () => page.frames().find((f) => f.url().includes("f=number")), 5000);
+  await fn.waitForSelector("#x");
+  await new Promise((r) => setTimeout(r, 1500)); // let the frames report the card form
+  const [sw] = env.context.serviceWorkers();
+  await sw.evaluate(() => chrome.action.openPopup());
+  const bcdp = await rawcdp.connect(env.userData);
+  await waitFor(async () => (await rawcdp.evalIn(bcdp, "popup.html", "document.querySelectorAll('.row').length >= 2")) === true, 5000);
+  await rawcdp.evalIn(bcdp, "popup.html", "document.querySelector('.dtop button').click()");
+  check("card-section-frames: card filled", !!(await waitFor(async () => (await valueOf(fn, "#x")) === "4111111111111111", 4000)), `got ${await valueOf(fn, "#x")}`);
+  const top = page.mainFrame();
+  check("card-section-frames: street", !!(await waitFor(async () => (await valueOf(top, "#s1")) === "123 River Road", 3000)), `got ${await valueOf(top, "#s1")}`);
+  check("card-section-frames: zip", (await valueOf(top, "#sz")) === "19801");
+  check("card-section-frames: phone", (await valueOf(top, "#sp")) === "302-555-1234");
+  bcdp.close();
+  await page.close();
+}
+
 // 34. A login page with a 校验码 box is still a login page (no card menu), and card items never fill logins.
 async function cardNotOnLogin(env) {
   const page = await env.context.newPage();
@@ -849,7 +890,7 @@ async function cardNotOnLogin(env) {
   await page.close();
 }
 
-const ALL = { cardBilling, addressCn, addressEnPopup, addressNotFeedback, cardMenu, cardFloating, cardCn, cardCvvHints, cardFramesPopup, cardNotOnLogin, bastionCard, bastionMenu, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveDivButton, saveOnLeave, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
+const ALL = { cardBilling, cardAddressSection, cardAddressSectionFrames, addressCn, addressEnPopup, addressNotFeedback, cardMenu, cardFloating, cardCn, cardCvvHints, cardFramesPopup, cardNotOnLogin, bastionCard, bastionMenu, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveDivButton, saveOnLeave, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
 const OPTIONAL = { csdnReal };
 
 (async () => {

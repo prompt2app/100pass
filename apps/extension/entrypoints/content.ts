@@ -365,7 +365,8 @@ function run() {
     for (const b of boxes.get("holder") ?? []) if (!(b as HTMLInputElement).value) put(b, c.holder);
     for (const b of boxes.get("given") ?? []) if (!(b as HTMLInputElement).value) put(b, words.length > 1 ? words.slice(0, -1).join(" ") : c.holder);
     for (const b of boxes.get("family") ?? []) if (!(b as HTMLInputElement).value && words.length > 1) put(b, words.at(-1)!);
-    if (c.billing) n += fillBilling(c.billing, scope);
+    // The address section is often outside the card's <form>: look at the whole page.
+    if (c.billing) n += fillBilling(c.billing, document);
     return n;
   }
 
@@ -376,7 +377,9 @@ function run() {
     const r = addrHint(b as CardBox);
     if (!r || !["street", "line2", "city", "province", "district", "postal", "country", "tel"].includes(r)) return null;
     const billing = /\bbilling\b/i.test(b.getAttribute("autocomplete") ?? "");
-    return billing || nearCardNumber(b as CardBox) ? r : null;
+    // Also any other address form on the page (a checkout's separate address / contact section): the
+    // card's mailing address goes into its empty boxes.
+    return billing || nearCardNumber(b as CardBox) || inAddressForm(b as CardBox) ? r : null;
   }
 
   /** Fill the card's billing address into the empty billing boxes. Returns how many were filled. */
@@ -1446,7 +1449,8 @@ function run() {
         // Also frames that only hold billing boxes (Stripe puts the ZIP in its own iframe).
         if (
           [...cardBoxes().values()].flat().some(cardShown) ||
-          [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")].some((b) => billingRole(b) && /\bbilling\b/i.test(b.getAttribute("autocomplete") ?? ""))
+          // and frames with an address form (card in an iframe, address section on the page itself).
+          [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")].some((b) => billingRole(b))
         )
           send({ type: "card-here", id: msg.id, probe: msg.probe }).catch(() => {});
         break;
