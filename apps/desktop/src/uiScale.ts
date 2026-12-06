@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 export type UiScale = "small" | "standard" | "large";
 export const UI_SCALES: UiScale[] = ["small", "standard", "large"];
 // 小 is the original size and the default; 标准 / 大 enlarge from it.
-const FACTOR: Record<UiScale, number> = { small: 1, standard: 1.1, large: 1.2 };
+const FACTOR: Record<UiScale, number> = { small: 1, standard: 1.05, large: 1.12 };
 const DEFAULT: UiScale = "small";
 const KEY = "p100.uiScale";
 
