@@ -8,7 +8,7 @@
 - **Browser extension** (Chrome / Edge): auto-fill on web pages, prompts to save after you log in
 - **Local encryption**: keys are derived from your master password and an account key (Argon2id + HKDF); each entry is encrypted separately with XChaCha20-Poly1305. Plaintext exists only in memory while the vault is unlocked
 
-> Current version 0.1.13 (browser extension 0.1.11) is a developer preview and has not yet undergone a third-party security audit. Multi-device sync is still in development.
+> Current version 0.1.14 (browser extension 0.1.11) is a developer preview and has not yet undergone a third-party security audit. Multi-device sync is still in development.
 
 > ✨ This project was generated online with **[Prompt2App](https://prompt2app.dev)**: describe the software you want in one sentence, and AI writes the complete project and packages it. Want similar software? [Generate one from a sentence →](https://prompt2app.dev/create)
 
