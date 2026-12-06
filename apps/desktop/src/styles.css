@@ -41,7 +41,10 @@ body {
   user-select: none;
 }
 #root {
+  /* The window height, also with 界面大小 zoomed: px lengths get multiplied by the zoom, so divide first
+     (--win-h is the window height in px, set by uiScale.ts). */
   height: 100vh;
+  height: calc(var(--win-h, 100vh) / var(--ui-zoom, 1));
 }
 h1 {
   font-size: 20px;
@@ -668,6 +671,41 @@ label.slider input {
 }
 .settings select {
   width: auto;
+}
+/* A setting with its control on the right (界面大小). */
+.settings section.setting-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.settings section.setting-line h3 {
+  margin-bottom: 4px;
+}
+.settings section.setting-line p {
+  margin: 0;
+}
+.seg {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 3px;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+.seg button {
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  padding: 4px 14px;
+  border-radius: 6px;
+  box-shadow: none;
+}
+.seg button.on {
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
 }
 
 .toast {

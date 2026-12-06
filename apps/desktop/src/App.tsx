@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { setUiScale, UI_SCALES, useUiScale } from "./uiScale";
 import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -1623,6 +1624,26 @@ function SiteIconSection({ toast }: { toast: Toast }) {
   );
 }
 
+/** 界面大小: 小 / 标准 / 大, also ⌘+ / ⌘- / ⌘0. */
+function UiScaleSection() {
+  const scale = useUiScale();
+  return (
+    <section className="setting-line">
+      <div>
+        <h3>{t("app.uiScale.title")}</h3>
+        <p className="muted">{t("app.uiScale.hint")}</p>
+      </div>
+      <div className="seg" role="radiogroup">
+        {UI_SCALES.map((s) => (
+          <button key={s} type="button" role="radio" aria-checked={scale === s} className={scale === s ? "on" : ""} onClick={() => setUiScale(s)}>
+            {t(`app.uiScale.${s}`)}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function LanguageSection({ toast }: { toast: Toast }) {
   const [prefs, setPrefs] = useState<Settings | null>(null);
   useEffect(() => {
@@ -1734,6 +1755,7 @@ function SettingsView({ status, toast, onImported }: { status: Status; toast: To
       <h2>{t("app.nav.settings")}</h2>
 
       <LanguageSection toast={toast} />
+      <UiScaleSection />
 
       <section>
         <h3>{t("app.browser.title")}</h3>

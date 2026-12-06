@@ -4,6 +4,9 @@ import App from "./App";
 import { api } from "./api";
 import { Lang, setLang, useLang } from "./i18n";
 import "./styles.css";
+import { initUiScale } from "./uiScale";
+
+initUiScale();
 
 /** Remount the app when the language changes so every label is redrawn. */
 function Root() {

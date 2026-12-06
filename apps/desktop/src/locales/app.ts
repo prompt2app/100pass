@@ -3,6 +3,11 @@
 const zh = {
   // language
   "app.lang.title": "语言",
+  "app.uiScale.title": "界面大小",
+  "app.uiScale.hint": "⌘+ / ⌘- / ⌘0 也可调整",
+  "app.uiScale.small": "小",
+  "app.uiScale.standard": "标准",
+  "app.uiScale.large": "大",
   "app.lang.auto": "跟随系统",
 
   // shared buttons
@@ -259,6 +264,11 @@ const zh = {
 
 const en: Record<string, string> = {
   "app.lang.title": "Language",
+  "app.uiScale.title": "Interface size",
+  "app.uiScale.hint": "⌘+ / ⌘- / ⌘0 also adjust it",
+  "app.uiScale.small": "Small",
+  "app.uiScale.standard": "Standard",
+  "app.uiScale.large": "Large",
   "app.lang.auto": "Same as system",
 
   "app.btn.copy": "Copy",
@@ -499,6 +509,11 @@ const en: Record<string, string> = {
 
 const ja: Record<string, string> = {
   "app.lang.title": "言語",
+  "app.uiScale.title": "画面の大きさ",
+  "app.uiScale.hint": "⌘+ / ⌘- / ⌘0 でも調整できます",
+  "app.uiScale.small": "小",
+  "app.uiScale.standard": "標準",
+  "app.uiScale.large": "大",
   "app.lang.auto": "システムに従う",
 
   "app.btn.copy": "コピー",
