@@ -1103,9 +1103,9 @@ function ItemEditor({
     const { fields: found, extra } = parsePasted(d.kind, text);
     const names = Object.keys(found);
     if (!names.length && !extra.length) {
-      // Pasted into the wrong kind of item: say where it belongs.
-      const other = d.kind === "card" ? "identity" : "card";
-      if (Object.keys(parseLabeledText(other, text)).length) return toast(t(other === "identity" ? "app.editor.pasteIsAddress" : "app.editor.pasteIsCard"), true);
+      // Card details pasted into an address (身份信息) item: say they belong on a card. A card itself takes
+      // its mailing / billing address, so it never sends you elsewhere.
+      if (d.kind === "identity" && Object.keys(parseLabeledText("card", text)).length) return toast(t("app.editor.pasteIsCard"), true);
       return toast(t("app.editor.pasteNone"), true);
     }
     setD((p) => {
