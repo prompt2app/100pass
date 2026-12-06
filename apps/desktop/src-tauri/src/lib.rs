@@ -26,6 +26,8 @@ use vault_core::{
     AccountKey, Error, Item, ItemData, ItemKind, ItemSummary, KdfParams, ListFilter, Vault,
 };
 
+use vault_core::i18n::{tr, trf};
+
 const KEYRING_SERVICE: &str = "com.pass100.desktop";
 const CLIPBOARD_CLEAR_SECS: u64 = 30;
 
@@ -45,25 +47,30 @@ pub(crate) struct AppState {
 pub(crate) type Shared = Mutex<AppState>;
 type CmdResult<T> = Result<T, String>;
 
-/// User-facing error text (Chinese UI).
+/// User-facing error text, in the interface language.
 fn msg(e: Error) -> String {
     match e {
-        Error::Locked => "已锁定，请先解锁".into(),
-        Error::WrongPassword => "主密码或账户密钥不对".into(),
-        Error::InvalidAccountKey => "账户密钥格式不对，请检查是否抄错".into(),
-        Error::AccountMismatch => "这个账户密钥不属于本机的账户".into(),
-        Error::AlreadyInitialized => "本机已经有账户了".into(),
-        Error::NotInitialized => "还没有创建账户".into(),
-        Error::NotFound => "条目不存在".into(),
-        Error::Invalid(s) if s.contains("at least 8") => "主密码至少 8 个字符".into(),
-        Error::Invalid(s) => format!("输入有误：{s}"),
-        Error::Import(s) => format!("导入失败：{s}"),
-        other => format!("出错了：{other}"),
+        Error::Locked => tr("已锁定，请先解锁", "Locked. Unlock it first.", "ロックされています。先にロックを解除してください。").into(),
+        Error::WrongPassword => tr("主密码或账户密钥不对", "Wrong master password or Account Key.", "マスターパスワードまたはアカウントキーが正しくありません。").into(),
+        Error::InvalidAccountKey => tr("账户密钥格式不对，请检查是否抄错", "The Account Key is in the wrong format. Check it for typos.", "アカウントキーの形式が正しくありません。入力ミスがないか確認してください。").into(),
+        Error::AccountMismatch => tr("这个账户密钥不属于本机的账户", "This Account Key does not belong to the account on this computer.", "このアカウントキーは、このコンピューターのアカウントのものではありません。").into(),
+        Error::AlreadyInitialized => tr("本机已经有账户了", "This computer already has an account.", "このコンピューターにはすでにアカウントがあります。").into(),
+        Error::NotInitialized => tr("还没有创建账户", "No account has been created yet.", "アカウントがまだ作成されていません。").into(),
+        Error::NotFound => tr("条目不存在", "Item not found.", "アイテムが見つかりません。").into(),
+        Error::Invalid(s) if s.contains("at least 8") => tr("主密码至少 8 个字符", "The master password must be at least 8 characters.", "マスターパスワードは 8 文字以上にしてください。").into(),
+        Error::Invalid(s) => trf("输入有误：{s}", "Invalid input: {s}", "入力に誤りがあります：{s}", &[("s", s.as_str())]),
+        Error::Import(s) => trf("导入失败：{s}", "Import failed: {s}", "インポートに失敗しました：{s}", &[("s", s.as_str())]),
+        other => {
+            let o = other.to_string();
+            trf("出错了：{o}", "Something went wrong: {o}", "エラーが発生しました：{o}", &[("o", o.as_str())])
+        }
     }
 }
 
 fn keyring_entry(account_id: &str) -> CmdResult<keyring::Entry> {
-    keyring::Entry::new(KEYRING_SERVICE, account_id).map_err(|e| format!("无法访问系统钥匙串：{e}"))
+    keyring::Entry::new(KEYRING_SERVICE, account_id).map_err(|e| {
+        trf("无法访问系统钥匙串：{e}", "Cannot access the system keychain: {e}", "システムのキーチェーンにアクセスできません：{e}", &[("e", e.to_string().as_str())])
+    })
 }
 
 fn load_account_key(account_id: &str) -> Option<AccountKey> {
@@ -74,7 +81,9 @@ fn load_account_key(account_id: &str) -> Option<AccountKey> {
 fn store_account_key(ak: &AccountKey) -> CmdResult<()> {
     keyring_entry(ak.account_id())?
         .set_password(&ak.to_display())
-        .map_err(|e| format!("无法保存到系统钥匙串：{e}"))
+        .map_err(|e| {
+            trf("无法保存到系统钥匙串：{e}", "Cannot save to the system keychain: {e}", "システムのキーチェーンに保存できません：{e}", &[("e", e.to_string().as_str())])
+        })
 }
 
 /// Run `f` with the state, refreshing the idle timer.
@@ -146,7 +155,7 @@ fn unlock(state: State<Shared>, password: String, account_key: Option<String>) -
         None => s
             .account_key
             .clone()
-            .ok_or("请输入账户密钥（在应急包上）")?,
+            .ok_or(tr("请输入账户密钥（在应急包上）", "Enter the Account Key (it is on your Emergency Kit).", "アカウントキーを入力してください（緊急キットに記載されています）。"))?,
     };
     s.vault.unlock(&password, &ak).map_err(msg)?;
     // Entered by hand and correct: remember it in the keychain for next time.
@@ -174,6 +183,13 @@ fn lock(state: State<Shared>) {
     s.cli_grant = None;
 }
 
+/// The language the interface should use ("zh" | "en" | "ja"), with "auto" already resolved
+/// against the system language, so the front end and the Rust side always agree.
+#[tauri::command]
+fn ui_language() -> &'static str {
+    vault_core::i18n::lang().code()
+}
+
 #[tauri::command]
 fn get_settings(state: State<Shared>) -> settings::Settings {
     state.lock().unwrap().settings.clone()
@@ -183,25 +199,31 @@ fn get_settings(state: State<Shared>) -> settings::Settings {
 #[tauri::command]
 fn set_settings(app: AppHandle, state: State<Shared>, value: settings::Settings) -> CmdResult<()> {
     if !settings::AUTO_LOCK_CHOICES.contains(&value.auto_lock_minutes) {
-        return Err("不支持的自动锁定时间".into());
+        return Err(tr("不支持的自动锁定时间", "Unsupported auto-lock time.", "サポートされていない自動ロック時間です。").into());
     }
     // Never hide both the Dock icon and the menu-bar icon: there would be no way back to the window.
     let mut value = value;
     if cfg!(target_os = "macos") && !value.show_dock_icon && !value.show_tray_icon {
-        return Err("程序坞图标和菜单栏图标至少要保留一个".into());
+        return Err(tr("程序坞图标和菜单栏图标至少要保留一个", "Keep at least one of the Dock icon and the menu bar icon.", "Dock のアイコンとメニューバーのアイコンのうち、少なくとも一方は表示してください。").into());
     }
     if !cfg!(target_os = "macos") {
         value.show_dock_icon = true;
     }
     let mut s = state.lock().unwrap();
+    let lang_changed = s.settings.language != value.language;
     value
         .save(&s.settings_path)
-        .map_err(|e| format!("保存设置失败：{e}"))?;
+        .map_err(|e| trf("保存设置失败：{e}", "Failed to save settings: {e}", "設定を保存できませんでした：{e}", &[("e", e.to_string().as_str())]))?;
     let dock = value.show_dock_icon;
     let dock_changed = s.settings.show_dock_icon != dock;
     let tray = value.show_tray_icon;
+    let language = value.language.clone();
     s.settings = value;
     drop(s);
+    if lang_changed {
+        vault_core::i18n::set_lang(settings::resolve_language(&language));
+        refresh_tray_menu(&app);
+    }
     apply_tray_icon(&app, tray);
     if dock_changed {
         apply_dock_icon(&app, dock);
@@ -239,7 +261,9 @@ fn get_update() -> UpdateState {
 
 #[tauri::command]
 async fn check_update(app: AppHandle) -> CmdResult<UpdateState> {
-    let l = update::check(&app).await.map_err(|e| format!("检查更新失败：{e}"))?;
+    let l = update::check(&app).await.map_err(|e| {
+        trf("检查更新失败：{e}", "Failed to check for updates: {e}", "アップデートの確認に失敗しました：{e}", &[("e", e.as_str())])
+    })?;
     Ok(update_state(l))
 }
 
@@ -311,7 +335,14 @@ fn update_item(state: State<Shared>, id: String, data: ItemData) -> CmdResult<It
 fn check_totp(d: &ItemData) -> CmdResult<()> {
     if !d.totp.trim().is_empty() {
         totp::validate(&d.totp)
-            .map_err(|_| "两步验证密钥格式不对（应为 base32 或 otpauth:// 链接）".to_string())?;
+            .map_err(|_| {
+                tr(
+                    "两步验证密钥格式不对（应为 base32 或 otpauth:// 链接）",
+                    "The two-step verification key is in the wrong format (expected base32 or an otpauth:// link).",
+                    "2 段階認証キーの形式が正しくありません（base32 または otpauth:// リンクである必要があります）。",
+                )
+                .to_string()
+            })?;
     }
     Ok(())
 }
@@ -470,7 +501,7 @@ struct ImportSummary {
 }
 
 fn read_import_file(req: &ImportRequest) -> CmdResult<ParsedImport> {
-    let bytes = std::fs::read(&req.path).map_err(|e| format!("读不了文件：{e}"))?;
+    let bytes = std::fs::read(&req.path).map_err(|e| read_error(&e))?;
     import::parse_file(&bytes, req.source).map_err(msg)
 }
 
@@ -541,7 +572,15 @@ fn import_commit(state: State<Shared>, request: ImportRequest) -> CmdResult<Impo
     let counts = s
         .vault
         .apply_import(plan.ops)
-        .map_err(|e| format!("{}。没有导入任何条目（已全部撤销）", msg(e)))?;
+        .map_err(|e| {
+            let m = msg(e);
+            trf(
+                "{m}。没有导入任何条目（已全部撤销）",
+                "{m} No items were imported (all changes were undone).",
+                "{m} インポートされた項目はありません（すべて取り消しました）。",
+                &[("m", m.as_str())],
+            )
+        })?;
     let (warnings, warnings_total) = capped(&parsed.warnings);
     Ok(ImportSummary {
         imported: counts.created,
@@ -562,7 +601,7 @@ fn export_backup(state: State<Shared>, path: String, password: String) -> CmdRes
             items.len(),
         ))
     })?;
-    std::fs::write(&path, json).map_err(|e| format!("写不了文件：{e}"))?;
+    std::fs::write(&path, json).map_err(|e| write_error(&e))?;
     Ok(n)
 }
 
@@ -572,7 +611,7 @@ fn restore_backup(
     path: String,
     password: String,
 ) -> CmdResult<RestoreResult> {
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("读不了文件：{e}"))?;
+    let text = std::fs::read_to_string(&path).map_err(|e| read_error(&e))?;
     let items = import::import_backup(&text, &password).map_err(msg)?;
     with(&state, |s| {
         let existing: std::collections::HashSet<String> =
@@ -586,6 +625,16 @@ fn restore_backup(
     })
 }
 
+/// "Cannot read the file" with the OS error. Used by the file commands.
+fn read_error(e: &std::io::Error) -> String {
+    trf("读不了文件：{e}", "Cannot read the file: {e}", "ファイルを読み込めません：{e}", &[("e", e.to_string().as_str())])
+}
+
+/// "Cannot write the file" with the OS error. Used by the file commands.
+fn write_error(e: &std::io::Error) -> String {
+    trf("写不了文件：{e}", "Cannot write the file: {e}", "ファイルに書き込めません：{e}", &[("e", e.to_string().as_str())])
+}
+
 #[derive(Serialize)]
 struct RestoreResult {
     imported: usize,
@@ -594,7 +643,7 @@ struct RestoreResult {
 #[tauri::command]
 fn change_master_password(state: State<Shared>, old: String, new: String) -> CmdResult<()> {
     let mut s = state.lock().unwrap();
-    let ak = s.account_key.clone().ok_or("找不到账户密钥")?;
+    let ak = s.account_key.clone().ok_or(tr("找不到账户密钥", "Account Key not found.", "アカウントキーが見つかりません。"))?;
     s.vault.change_master_password(&old, &new, &ak).map_err(msg)
 }
 
@@ -602,7 +651,7 @@ fn change_master_password(state: State<Shared>, old: String, new: String) -> Cmd
 #[tauri::command]
 fn reveal_account_key(state: State<Shared>, password: String) -> CmdResult<String> {
     let s = state.lock().unwrap();
-    let ak = s.account_key.clone().ok_or("找不到账户密钥")?;
+    let ak = s.account_key.clone().ok_or(tr("找不到账户密钥", "Account Key not found.", "アカウントキーが見つかりません。"))?;
     s.vault
         .verify_master_password(&password, &ak)
         .map_err(msg)?;
@@ -637,12 +686,12 @@ fn autostart_enabled(app: AppHandle) -> bool {
 fn set_autostart(app: AppHandle, on: bool) -> CmdResult<()> {
     let launcher = app.autolaunch();
     let r = if on { launcher.enable() } else { launcher.disable() };
-    r.map_err(|e| format!("设置登录时启动失败：{e}"))
+    r.map_err(|e| trf("设置登录时启动失败：{e}", "Failed to change launch at login: {e}", "ログイン時に起動する設定を変更できませんでした：{e}", &[("e", e.to_string().as_str())]))
 }
 
 #[tauri::command]
 fn save_text_file(path: String, text: String) -> CmdResult<()> {
-    std::fs::write(&path, text).map_err(|e| format!("写不了文件：{e}"))
+    std::fs::write(&path, text).map_err(|e| write_error(&e))
 }
 
 /// How often the lock conditions are checked.
@@ -712,11 +761,23 @@ const MENU_QUIT: &str = "quit";
 
 /// Menu-bar (macOS) / notification-area (Windows) icon. Closing the window only hides it;
 /// the icon is how the user brings it back or quits.
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    use vault_core::i18n::tr;
+    let open = MenuItem::with_id(app, MENU_OPEN, tr("打开 100Pass", "Open 100Pass", "100Pass を開く"), true, None::<&str>)?;
+    let lock = MenuItem::with_id(app, MENU_LOCK, tr("立即锁定", "Lock Now", "今すぐロック"), true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, MENU_QUIT, tr("退出", "Quit", "終了"), true, None::<&str>)?;
+    Menu::with_items(app, &[&open, &lock, &quit])
+}
+
+/// Rebuild the tray menu after the interface language changes.
+fn refresh_tray_menu(app: &AppHandle) {
+    if let (Some(tray), Ok(menu)) = (app.tray_by_id("main-tray"), tray_menu(app)) {
+        let _ = tray.set_menu(Some(menu));
+    }
+}
+
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, MENU_OPEN, "打开 100Pass", true, None::<&str>)?;
-    let lock = MenuItem::with_id(app, MENU_LOCK, "立即锁定", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, MENU_QUIT, "退出", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &lock, &quit])?;
+    let menu = tray_menu(app)?;
     let builder = TrayIconBuilder::with_id("main-tray")
         .tooltip("100Pass")
         .menu(&menu)
@@ -781,6 +842,7 @@ pub fn run() {
             let vault = Vault::open(dir.join("vault.db"))?;
             let settings_path = settings::Settings::path_in(&dir);
             let settings = settings::Settings::load(&settings_path);
+            vault_core::i18n::set_lang(settings::resolve_language(&settings.language));
             apply_dock_icon(app.handle(), settings.show_dock_icon);
             app.manage::<Shared>(Mutex::new(AppState {
                 vault,
@@ -807,6 +869,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            ui_language,
             site_icon,
             status,
             create_account,

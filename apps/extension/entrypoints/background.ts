@@ -3,6 +3,7 @@
 // which URL they are on: we always use the URL Chrome reports for the sender frame.
 
 import { siteOf as registrableSite } from "../utils/site";
+import { setDesktopLang } from "../utils/i18n";
 
 const HOST = "com.pass100.native";
 const PENDING_TTL_MS = 2 * 60 * 1000;
@@ -95,6 +96,11 @@ const siteOf = (url: string) => {
   }
 };
 
+/** The status reply carries the desktop app's language ("lang"); older apps send none, so the browser language is used. */
+async function rememberDesktopLang(r: Reply): Promise<void> {
+  await setDesktopLang(r.ok ? r.lang : undefined);
+}
+
 async function activeTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   return tab;
@@ -116,6 +122,8 @@ async function offerCard(tabId: number, frameUrl: string, topUrl: string, otp: b
   const dismissedAt = ((await chrome.storage.session.get(dk))[dk] as number | undefined) ?? 0;
   if (now - dismissedAt < CARD_COOLDOWN_MS) return { ok: true, dismissed: true };
 
+  // Keep the desktop app's language current for the card and the save prompt (no need to wait for it).
+  void native({ cmd: "status" }, 5000).then(rememberDesktopLang);
   const r = await native({ cmd: "find", url: frameUrl }, 5000);
   // Desktop app not running / not connected: stay silent on the page.
   if (!r.ok && r.error !== "locked") return { ok: false, error: r.error };
@@ -146,6 +154,58 @@ async function fillProbe(tabId: number, id: string, submit: boolean, mode: FillM
   return { ok: true };
 }
 
+// ----- payment cards -----
+
+const cardPageKey = (tabId: number) => `cardpage:${tabId}`;
+const payDismissKey = (tabId: number, site: string) => `paydismissed:${tabId}:${site}`;
+type CardSummary = { id: string; title: string; username: string; brand?: string | null };
+
+/** A frame shows a card-number box: remember it for the popup, and offer the vault's cards in the top frame. */
+async function offerPayCard(tabId: number, frameUrl: string, topUrl: string): Promise<Reply> {
+  const key = `${tabId}|${frameUrl}|card`;
+  const now = Date.now();
+  const site = registrableSite(topUrl);
+  await chrome.storage.session.set({ [cardPageKey(tabId)]: { site, at: now } });
+  if (now - (lastLookup.get(key) ?? 0) < LOOKUP_GAP_MS) return { ok: true, throttled: true };
+  lastLookup.set(key, now);
+  const dk = payDismissKey(tabId, site);
+  const dismissedAt = ((await chrome.storage.session.get(dk))[dk] as number | undefined) ?? 0;
+  if (now - dismissedAt < CARD_COOLDOWN_MS) return { ok: true, dismissed: true };
+  const r = await native({ cmd: "cards" }, 5000);
+  if (!r.ok && r.error !== "locked") return { ok: false, error: r.error };
+  const items = r.ok ? ((r.items as CardSummary[]) ?? []).slice(0, 8) : [];
+  if (r.ok && items.length === 0) return { ok: true, items: 0 };
+  await chrome.tabs.sendMessage(tabId, { type: "show-pay-card", locked: !r.ok, items }, { frameId: 0 }).catch(() => {});
+  return { ok: true, items: items.length };
+}
+
+/** Does the active tab's current page have a card form (for the popup to list cards first)? */
+async function tabHasCardForm(tab: chrome.tabs.Tab): Promise<boolean> {
+  if (tab.id == null || !tab.url) return false;
+  const k = cardPageKey(tab.id);
+  const v = (await chrome.storage.session.get(k))[k] as { site: string; at: number } | undefined;
+  return !!v && v.site === registrableSite(tab.url);
+}
+
+// Card fills waiting for a frame with card boxes to answer the probe.
+const cardProbes = new Map<string, (ok: boolean) => void>();
+
+/**
+ * Fill a card into the frames of the tab that show card boxes. Answers ok once a frame was filled,
+ * or no_card_field when no frame answered within 1.5 s.
+ */
+async function fillCardProbe(tabId: number, id: string): Promise<Reply> {
+  const probe = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const answered = new Promise<boolean>((res) => {
+    cardProbes.set(probe, res);
+    setTimeout(() => res(false), 1500);
+  });
+  await chrome.tabs.sendMessage(tabId, { type: "card-probe", id, probe }).catch(() => {});
+  const ok = await answered;
+  setTimeout(() => cardProbes.delete(probe), 15000);
+  return ok ? { ok: true } : { ok: false, error: "no_card_field" };
+}
+
 // One submit per probe: if several frames of the page match the item, only the first one that fills submits.
 const submitClaimed = new Set<string>();
 function claimSubmit(probe: string): boolean {
@@ -164,7 +224,7 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
   const fromContent = sender.tab != null && sender.id === chrome.runtime.id && sender.url != null;
   const fromPopup = sender.tab == null && sender.id === chrome.runtime.id && (sender.url ?? "").startsWith(chrome.runtime.getURL(""));
   const frameUrl = sender.url ?? "";
-  const popupOnly = ["status", "show", "generate", "search", "copy", "find-tab", "fill-tab"];
+  const popupOnly = ["status", "show", "generate", "search", "copy", "find-tab", "fill-tab", "fill-card-tab"];
   if (popupOnly.includes(msg?.type) && !fromPopup && msg?.type !== "show") return { ok: false, error: "forbidden" };
   switch (msg?.type) {
     // ----- from content scripts (URL taken from the sender frame) -----
@@ -218,7 +278,8 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
     }
     case "card-dismiss": {
       if (!fromContent || sender.frameId !== 0 || sender.tab?.id == null) return { ok: false };
-      const k = dismissKey(sender.tab.id, registrableSite(sender.tab.url ?? frameUrl));
+      const site = registrableSite(sender.tab.url ?? frameUrl);
+      const k = msg.pay ? payDismissKey(sender.tab.id, site) : dismissKey(sender.tab.id, site);
       await chrome.storage.session.set({ [k]: Date.now() });
       return { ok: true };
     }
@@ -241,6 +302,32 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
       }
       return { ok: !!r.ok, error: r.error };
     }
+    // ----- payment cards (from content scripts) -----
+    case "card-seen": {
+      if (!fromContent || sender.tab?.id == null) return { ok: false };
+      return offerPayCard(sender.tab.id, frameUrl, sender.tab.url ?? frameUrl);
+    }
+    // The vault's cards for the in-field menu (masked numbers only).
+    case "cards":
+      if (!fromContent) return { ok: false };
+      return native({ cmd: "cards" }, 5000);
+    // A real click on a card in the page's menu or floating card: fill every frame that shows card boxes.
+    case "fill-card": {
+      if (!fromContent || sender.tab?.id == null) return { ok: false };
+      return fillCardProbe(sender.tab.id, String(msg.id ?? ""));
+    }
+    // A frame with card boxes answered a card-probe: the desktop app gives the card, sent to that frame only.
+    case "card-here": {
+      if (!fromContent || sender.tab?.id == null) return { ok: false };
+      const done = cardProbes.get(String(msg.probe ?? ""));
+      if (!done) return { ok: false, error: "expired" };
+      const r = await native({ cmd: "fill_card", id: String(msg.id ?? "") });
+      if (!r.ok) return { ok: false, error: r.error };
+      const card = { number: r.number, holder: r.holder, exp_month: r.exp_month, exp_year: r.exp_year, cvv: r.cvv };
+      await chrome.tabs.sendMessage(sender.tab.id, { type: "do-card-fill", card }, { frameId: sender.frameId }).catch(() => {});
+      done(true);
+      return { ok: true };
+    }
     // A frame wants to tell the user something (e.g. "finish the captcha"): show it in the top frame.
     case "hint": {
       if (!fromContent || sender.tab?.id == null) return { ok: false };
@@ -252,8 +339,11 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
       return { ok: true };
 
     // ----- from the popup -----
-    case "status":
-      return native({ cmd: "status" }, 5000);
+    case "status": {
+      const r = await native({ cmd: "status" }, 5000);
+      await rememberDesktopLang(r);
+      return r;
+    }
     case "show":
       return native({ cmd: "show" });
     case "generate":
@@ -265,7 +355,13 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
     case "find-tab": {
       const tab = await activeTab();
       if (!tab?.url) return { ok: true, items: [] };
-      return native({ cmd: "find", url: tab.url });
+      const r = await native({ cmd: "find", url: tab.url });
+      return { ...r, card_page: await tabHasCardForm(tab) };
+    }
+    case "fill-card-tab": {
+      const tab = await activeTab();
+      if (!tab?.id) return { ok: false };
+      return fillCardProbe(tab.id, String(msg.id ?? ""));
     }
     case "fill-tab": {
       // Popup click = explicit user action. Probe every frame of the active tab, not only the top one:
@@ -283,5 +379,5 @@ export default defineBackground(() => {
     handle(msg, sender).then(sendResponse);
     return true;
   });
-  chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove([pendingKey(tabId), lastFillKey(tabId)]));
+  chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove([pendingKey(tabId), lastFillKey(tabId), cardPageKey(tabId)]));
 });

@@ -6,23 +6,39 @@ use serde_json::Value;
 
 use super::{ParsedImport, Source};
 use crate::error::{Error, Result};
+use crate::i18n::{tr, trf};
 use crate::model::{Field, ItemData, ItemKind};
 
 pub fn parse(text: &str) -> Result<ParsedImport> {
     let v: Value = serde_json::from_str(text).map_err(|_| {
-        Error::Import("JSON 文件无法解析（可能不完整，或不是密码管理器的导出文件）".into())
+        Error::Import(
+            tr(
+                "JSON 文件无法解析（可能不完整，或不是密码管理器的导出文件）",
+                "The JSON file could not be read (it may be incomplete, or not a password manager export)",
+                "JSON ファイルを読み取れません（不完全か、パスワードマネージャーのエクスポートファイルではない可能性があります）",
+            )
+            .into(),
+        )
     })?;
     if v.get("encrypted").and_then(Value::as_bool) == Some(true) {
-        return Err(Error::Import(
-            "这是加密的 Bitwarden 导出，暂不支持。请在 Bitwarden 网页版「导出」时选择「未加密的 .json」".into(),
-        ));
+        return Err(Error::Import(tr(
+            "这是加密的 Bitwarden 导出，暂不支持。请在 Bitwarden 网页版「导出」时选择「未加密的 .json」",
+            "This is an encrypted Bitwarden export, which is not supported yet. In the Bitwarden web app, choose \"Export\" and select \"Unencrypted .json\"",
+            "暗号化された Bitwarden のエクスポートは未対応です。Bitwarden の Web 版で「エクスポート」の際に「暗号化されていない .json」を選んでください",
+        ).into()));
     }
     if v.get("vaults").is_some() {
         return proton(&v);
     }
     let items = v["items"]
         .as_array()
-        .ok_or_else(|| Error::Import("JSON 里没有 items，不是已知的密码管理器导出文件".into()))?;
+        .ok_or_else(|| {
+            Error::Import(tr(
+                "JSON 里没有 items，不是已知的密码管理器导出文件",
+                "The JSON has no items, so it is not a known password manager export",
+                "JSON に items がありません。対応しているパスワードマネージャーのエクスポートファイルではありません",
+            ).into())
+        })?;
     if items.iter().any(|i| i["category"].is_string()) {
         enpass(&v)
     } else {
@@ -81,7 +97,7 @@ fn bitwarden(v: &Value) -> Result<ParsedImport> {
             d.tags.push(f.clone());
         }
         if !it["deletedDate"].is_null() {
-            d.tags.push("回收站".into());
+            d.tags.push(tr("回收站", "Trash", "ゴミ箱").into());
         }
         let mut custom = vec![];
         for f in it["fields"].as_array().into_iter().flatten() {
@@ -109,9 +125,11 @@ fn bitwarden(v: &Value) -> Result<ParsedImport> {
                     .as_array()
                     .is_some_and(|a| !a.is_empty())
                 {
-                    out.warnings.push(format!(
-                        "「{}」含通行密钥（passkey），无法导入，请在原软件里保留",
-                        d.title
+                    out.warnings.push(trf(
+                        "「{name}」含通行密钥（passkey），无法导入，请在原软件里保留",
+                        "“{name}” contains a passkey, which cannot be imported. Keep it in the original app",
+                        "「{name}」にはパスキー（passkey）が含まれているため、インポートできません。元のアプリに残してください",
+                        &[("name", &d.title)],
                     ));
                 }
             }
@@ -151,9 +169,11 @@ fn bitwarden(v: &Value) -> Result<ParsedImport> {
             Some(2) => d.kind = ItemKind::Note,
             other => {
                 d.kind = ItemKind::Note;
-                out.warnings.push(format!(
-                    "「{}」的类型 {:?} 不认识，已作为备注导入",
-                    d.title, other
+                out.warnings.push(trf(
+                    "「{name}」的类型 {kind} 不认识，已作为备注导入",
+                    "“{name}” has an unknown type {kind}, so it was imported as a note",
+                    "「{name}」の種類 {kind} は不明のため、メモとして読み込みました",
+                    &[("name", &d.title), ("kind", &format!("{other:?}"))],
                 ));
             }
         }
@@ -188,7 +208,7 @@ fn proton(v: &Value) -> Result<ParsedImport> {
                 d.tags.push(vault_name.clone());
             }
             if matches!(value_text(&item["state"]).as_str(), "2") {
-                d.tags.push("回收站".into());
+                d.tags.push(tr("回收站", "Trash", "ゴミ箱").into());
             }
             match data["type"].as_str().unwrap_or("") {
                 "login" => {
@@ -277,7 +297,7 @@ fn proton(v: &Value) -> Result<ParsedImport> {
                     let secret = str_of(&ef["type"]) == "hidden";
                     d.fields.push(Field {
                         name: if name.is_empty() {
-                            "字段".into()
+                            tr("字段", "Field", "フィールド").into()
                         } else {
                             name
                         },
@@ -291,7 +311,7 @@ fn proton(v: &Value) -> Result<ParsedImport> {
                     .urls
                     .first()
                     .and_then(|u| crate::url::host_of(u))
-                    .unwrap_or_else(|| "未命名".into());
+                    .unwrap_or_else(|| tr("未命名", "Untitled", "無題").into());
             }
             out.items.push(d);
         }
@@ -337,10 +357,10 @@ fn enpass(v: &Value) -> Result<ParsedImport> {
             }
         }
         if truthy(&it["trashed"]) {
-            d.tags.push("回收站".into());
+            d.tags.push(tr("回收站", "Trash", "ゴミ箱").into());
         }
         if truthy(&it["archived"]) {
-            d.tags.push("已归档".into());
+            d.tags.push(tr("已归档", "Archived", "アーカイブ済み").into());
         }
         for f in it["fields"].as_array().into_iter().flatten() {
             let value = value_text(&f["value"]);

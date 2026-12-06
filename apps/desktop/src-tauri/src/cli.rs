@@ -17,6 +17,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use vault_core::generator::{self, PasswordOptions};
 use vault_core::model::{Item, ItemKind};
 use vault_core::url::match_score;
+use vault_core::i18n::{tr, trf};
 use vault_core::{ListFilter, Vault, totp};
 
 use crate::Shared;
@@ -148,15 +149,21 @@ fn authorize(app: &AppHandle, client: &str) -> Result<(), String> {
         return Ok(());
     }
     crate::bridge::show_window(app);
-    let from = if client.trim().is_empty() { "终端".to_string() } else { client.trim().chars().take(80).collect() };
+    let from = if client.trim().is_empty() { tr("终端", "Terminal", "ターミナル").to_string() } else { client.trim().chars().take(80).collect() };
     let allowed = app
         .dialog()
-        .message(format!(
-            "命令行工具想读取 100Pass 里的条目（包括密码）。\n\n来自：{from}\n\n允许后，10 分钟内持续使用不再询问；锁定 100Pass 后需要重新允许。如果不是你或你让 AI 发起的，请点「拒绝」。"
+        .message(trf(
+            "命令行工具想读取 100Pass 里的条目（包括密码）。\n\n来自：{from}\n\n允许后，10 分钟内持续使用不再询问；锁定 100Pass 后需要重新允许。如果不是你或你让 AI 发起的，请点「拒绝」。",
+            "The command-line tool wants to read items in 100Pass, including passwords.\n\nFrom: {from}\n\nOnce allowed, it keeps working for 10 minutes without asking again. After you lock 100Pass, you must allow it again. If this was not you or an AI you asked, click \"Deny\".",
+            "コマンドラインツールが 100Pass のアイテム（パスワードを含む）を読み取ろうとしています。\n\n送信元：{from}\n\n許可すると、10 分間は再度確認せずに使い続けます。100Pass をロックすると、再度許可が必要になります。ご自身の操作、または AI に依頼したものでなければ「拒否」を押してください。",
+            &[("from", from.as_str())],
         ))
-        .title("允许命令行访问 100Pass？")
+        .title(tr("允许命令行访问 100Pass？", "Allow command-line access to 100Pass?", "コマンドラインから 100Pass へのアクセスを許可しますか？"))
         .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom("允许".into(), "拒绝".into()))
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            tr("允许", "Allow", "許可").into(),
+            tr("拒绝", "Deny", "拒否").into(),
+        ))
         .blocking_show();
     if !allowed {
         return Err("denied".into());
@@ -174,7 +181,7 @@ fn authorize(app: &AppHandle, client: &str) -> Result<(), String> {
 pub fn resolve<'a>(v: &'a Vault, query: &str) -> Result<&'a Item, String> {
     let q = query.trim();
     if q.is_empty() {
-        return Err("请指定条目（名称、ID 或网址）".into());
+        return Err(tr("请指定条目（名称、ID 或网址）", "Specify an item by name, ID or website.", "アイテムを指定してください（名前、ID、またはウェブサイト）。").into());
     }
     if let Ok(item) = v.get(q)
         && item.trashed_at.is_none()
@@ -193,7 +200,16 @@ pub fn resolve<'a>(v: &'a Vault, query: &str) -> Result<&'a Item, String> {
                     .take(10)
                     .map(|i| format!("  {}  {}  {}", i.id, i.data.title, i.data.username))
                     .collect();
-                Some(Err(format!("有 {} 个条目匹配「{q}」，请改用 ID：\n{}", found.len(), names.join("\n"))))
+                Some(Err(format!(
+                    "{}\n{}",
+                    trf(
+                        "有 {n} 个条目匹配「{q}」，请改用 ID：",
+                        "{n} items match \"{q}\". Use an ID instead:",
+                        "「{q}」に一致するアイテムが {n} 件あります。ID を指定してください：",
+                        &[("n", found.len().to_string().as_str()), ("q", q)],
+                    ),
+                    names.join("\n"),
+                )))
             }
         }
     };
@@ -217,7 +233,14 @@ pub fn resolve<'a>(v: &'a Vault, query: &str) -> Result<&'a Item, String> {
         }
     }
     let partial: Vec<&Item> = live.iter().copied().filter(|i| i.data.title.to_lowercase().contains(&ql)).collect();
-    pick(partial).unwrap_or_else(|| Err(format!("没有找到条目「{q}」")))
+    pick(partial).unwrap_or_else(|| {
+        Err(trf(
+            "没有找到条目「{q}」",
+            "No item found for \"{q}\".",
+            "「{q}」に一致するアイテムが見つかりません。",
+            &[("q", q)],
+        ))
+    })
 }
 
 #[cfg(test)]
@@ -269,7 +292,12 @@ fn cli_binary() -> Result<std::path::PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = exe.parent().ok_or("no exe dir")?;
     let p = dir.join(if cfg!(windows) { "pass100-cli.exe" } else { "pass100-cli" });
-    if p.exists() { Ok(p) } else { Err(format!("找不到命令行程序：{}", p.display())) }
+    if p.exists() { Ok(p) } else { Err(trf(
+        "找不到命令行程序：{p}",
+        "Command-line tool not found: {p}",
+        "コマンドラインツールが見つかりません：{p}",
+        &[("p", p.display().to_string().as_str())],
+    )) }
 }
 
 #[cfg(target_os = "macos")]
@@ -321,13 +349,22 @@ pub fn install() -> Result<String, String> {
                 target.to_string_lossy().replace('\'', r"'\''")
             );
             let script = format!(
-                "do shell script \"{}\" with prompt \"100Pass 要在 /usr/local/bin 安装 100pass 命令\" with administrator privileges",
-                sh.replace('\\', "\\\\").replace('"', "\\\"")
+                "do shell script \"{}\" with prompt \"{}\" with administrator privileges",
+                sh.replace('\\', "\\\\").replace('"', "\\\""),
+                tr(
+                    "100Pass 要在 /usr/local/bin 安装 100pass 命令",
+                    "100Pass needs to install the 100pass command in /usr/local/bin",
+                    "100Pass が /usr/local/bin に 100pass コマンドをインストールします",
+                ),
             );
             let out = std::process::Command::new("osascript").args(["-e", &script]).output().map_err(|e| e.to_string())?;
             if !out.status.success() {
                 let err = String::from_utf8_lossy(&out.stderr);
-                return Err(if err.contains("-128") { "已取消".into() } else { format!("安装失败：{}", err.trim()) });
+                return Err(if err.contains("-128") {
+                    tr("已取消", "Cancelled.", "キャンセルしました。").into()
+                } else {
+                    trf("安装失败：{err}", "Installation failed: {err}", "インストールに失敗しました：{err}", &[("err", err.trim())])
+                });
             }
         }
         return Ok(MAC_LINK.into());
@@ -351,13 +388,18 @@ pub fn install() -> Result<String, String> {
             .map(|s| s.success())
             .unwrap_or(false);
         if !ok {
-            return Err(format!("已写入 {}，但没能加入 PATH，请手动把 {} 加到 PATH", shim.display(), dir.display()));
+            return Err(trf(
+                "已写入 {shim}，但没能加入 PATH，请手动把 {dir} 加到 PATH",
+                "Wrote {shim}, but could not add it to PATH. Add {dir} to PATH manually.",
+                "{shim} に書き込みましたが、PATH に追加できませんでした。{dir} を手動で PATH に追加してください。",
+                &[("shim", shim.display().to_string().as_str()), ("dir", dir.display().to_string().as_str())],
+            ));
         }
         return Ok(shim.to_string_lossy().into_owned());
     }
     #[allow(unreachable_code)]
     {
         let _ = target;
-        Err("这个系统暂不支持自动安装".into())
+        Err(tr("这个系统暂不支持自动安装", "Automatic installation is not supported on this system yet.", "このシステムにはまだ自動インストールに対応していません。").into())
     }
 }

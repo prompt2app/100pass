@@ -9,11 +9,12 @@ use std::time::{Duration, Instant};
 
 use interprocess::local_socket::{GenericFilePath, GenericNamespaced, Stream, prelude::*};
 use serde_json::{Value, json};
+use vault_core::i18n::{Lang, lang, tr, trf};
 use vault_core::ipc::{IpcName, ipc_name};
 
 const SCHEME: &str = "100pass://";
 
-const HELP: &str = "\
+const HELP_ZH: &str = "\
 100pass —— 在终端里读取 100Pass 的条目（需要桌面 App 在运行并已解锁）
 
 用法:
@@ -39,7 +40,76 @@ const HELP: &str = "\
 第一次读取时，100Pass 会弹窗请你确认；允许后 10 分钟内持续使用不再询问，锁定后需要重新允许。
 ";
 
+const HELP_EN: &str = "\
+100pass — read items from 100Pass in the terminal (the desktop app must be running and unlocked)
+
+Usage:
+  100pass list [--kind TYPE] [--tag TAG] [--query KEYWORD] [--json]
+                                  List items (passwords not included). TYPE: login note card identity
+  100pass search <keyword> [--json]  Search by title, username or URL
+  100pass get <item> [--field FIELD] [--reveal] [--json]
+                                  Show an item. <item> can be an ID, a title, a URL, or part of a title
+                                  --field prints only the raw value of one field (good for scripts and AI)
+                                  --reveal shows hidden fields such as the password
+  100pass read 100pass://<item>/<field>
+                                  Read one field, e.g. 100pass read 100pass://github.com/password
+  100pass totp <item>             Print the current one-time code
+  100pass run [--no-mask] -- <command> [args...]
+                                  Run a command. Environment variables whose value is 100pass://item/field
+                                  are replaced with the real value, and those values in the command's
+                                  output are replaced with <concealed by 100Pass>
+  100pass generate [--length N]   Generate a random password
+  100pass status                  Check whether the app is running, unlocked, and allows command-line access
+
+Fields: username password totp notes url title id, plus custom field names in the item
+      (card: cardholder number expiry cvv pin; identity: full_name id_number phone email address)
+
+The first time you read, 100Pass asks you to confirm in a dialog. After you allow it, access continues
+for 10 minutes without asking; after the vault locks, you need to allow access again.
+";
+
+const HELP_JA: &str = "\
+100pass —— ターミナルから 100Pass のアイテムを読み取ります（デスクトップアプリが起動していて、ロックが解除されている必要があります）
+
+使い方:
+  100pass list [--kind 種類] [--tag タグ] [--query キーワード] [--json]
+                                  アイテムを一覧表示します（パスワードは含みません）。種類：login note card identity
+  100pass search <キーワード> [--json]  タイトル、ユーザー名、URL で検索します
+  100pass get <アイテム> [--field フィールド] [--reveal] [--json]
+                                  アイテムを表示します。<アイテム> は ID、タイトル、URL、またはタイトルの一部を指定できます
+                                  --field は 1 つのフィールドの生の値だけを出力します（スクリプトや AI 向け）
+                                  --reveal はパスワードなどの非表示フィールドを表示します
+  100pass read 100pass://<アイテム>/<フィールド>
+                                  フィールドを 1 つ読み取ります。例：100pass read 100pass://github.com/password
+  100pass totp <アイテム>         現在のワンタイムパスワードを出力します
+  100pass run [--no-mask] -- <コマンド> [引数...]
+                                  コマンドを実行します。値が 100pass://アイテム/フィールド の環境変数は実際の値に置き換えられ、
+                                  コマンドの出力に現れたそれらの値は <concealed by 100Pass> に置き換えられます
+  100pass generate [--length N]   ランダムなパスワードを生成します
+  100pass status                  アプリが起動しているか、ロックが解除されているか、コマンドラインアクセスが許可されているかを確認します
+
+フィールド: username password totp notes url title id、およびアイテム内のカスタムフィールド名
+      （カード: cardholder number expiry cvv pin；個人情報: full_name id_number phone email address）
+
+初めて読み取るときは、100Pass が確認のダイアログを表示します。許可すると 10 分間は再度尋ねられず、ロックした後はもう一度許可が必要です。
+";
+
+fn help_text() -> &'static str {
+    tr(HELP_ZH, HELP_EN, HELP_JA)
+}
+
+/// Pick the language once at startup: LC_ALL / LANG when set (terminals and AI agents set them),
+/// otherwise the system locale.
+fn init_language() {
+    let env_tag = ["LC_ALL", "LANG"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()));
+    let tag = env_tag.or_else(sys_locale::get_locale).unwrap_or_default();
+    vault_core::i18n::set_lang(Lang::from_tag(&tag));
+}
+
 fn main() -> ExitCode {
+    init_language();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(args) {
         Ok(code) => code,
@@ -93,7 +163,7 @@ fn client_name() -> String {
     if let Ok(t) = std::env::var("TERM_PROGRAM") {
         parts.push(t);
     }
-    if parts.is_empty() { "命令行".into() } else { parts.join(" · ") }
+    if parts.is_empty() { tr("命令行", "Command line", "コマンドライン").into() } else { parts.join(" · ") }
 }
 
 impl App {
@@ -101,10 +171,12 @@ impl App {
         let client = client_name();
         match connect_once() {
             Ok(conn) => return Ok(App { conn, client }),
-            Err(_) if !start_if_needed => return Err("100Pass 桌面 App 没有运行".into()),
+            Err(_) if !start_if_needed => {
+                return Err(tr("100Pass 桌面 App 没有运行", "The 100Pass desktop app is not running", "100Pass デスクトップアプリが起動していません").into());
+            }
             Err(_) => {}
         }
-        eprintln!("100Pass 没有运行，正在启动…");
+        eprintln!("{}", tr("100Pass 没有运行，正在启动…", "100Pass is not running, starting it…", "100Pass が起動していないため、起動しています…"));
         launch_app();
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(20) {
@@ -113,7 +185,12 @@ impl App {
                 return Ok(App { conn, client });
             }
         }
-        Err("无法连接 100Pass 桌面 App，请先打开它".into())
+        Err(tr(
+            "无法连接 100Pass 桌面 App，请先打开它",
+            "Could not connect to the 100Pass desktop app. Please open it first.",
+            "100Pass デスクトップアプリに接続できません。先にアプリを開いてください。",
+        )
+        .into())
     }
 
     fn call_raw(&mut self, req: Value) -> Result<Value, String> {
@@ -125,7 +202,14 @@ impl App {
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(limit));
             if !flag.load(std::sync::atomic::Ordering::SeqCst) {
-                eprintln!("100pass: 100Pass 没有响应（可能有系统弹窗在等你处理，比如钥匙串授权）");
+                eprintln!(
+                    "100pass: {}",
+                    tr(
+                        "100Pass 没有响应（可能有系统弹窗在等你处理，比如钥匙串授权）",
+                        "100Pass is not responding (a system dialog may be waiting for you, such as a Keychain prompt)",
+                        "100Pass が応答しません（システムのダイアログ（キーチェーンの許可など）があなたの操作を待っている可能性があります）",
+                    )
+                );
                 std::process::exit(1);
             }
         });
@@ -139,13 +223,25 @@ impl App {
         req["client"] = json!(self.client);
         let mut line = req.to_string();
         line.push('\n');
-        let io_err = |e: io::Error| format!("与 100Pass 通信失败：{e}");
+        let io_err = |e: io::Error| trf(
+            "与 100Pass 通信失败：{e}",
+            "Failed to communicate with 100Pass: {e}",
+            "100Pass との通信に失敗しました：{e}",
+            &[("e", &e.to_string())],
+        );
         self.conn.get_mut().write_all(line.as_bytes()).map_err(io_err)?;
         let mut resp = String::new();
         if self.conn.read_line(&mut resp).map_err(io_err)? == 0 {
-            return Err("100Pass 断开了连接".into());
+            return Err(tr("100Pass 断开了连接", "100Pass closed the connection", "100Pass との接続が切断されました").into());
         }
-        serde_json::from_str(&resp).map_err(|e| format!("100Pass 回复无法解析：{e}"))
+        serde_json::from_str(&resp).map_err(|e| {
+            trf(
+                "100Pass 回复无法解析：{e}",
+                "Could not parse the reply from 100Pass: {e}",
+                "100Pass からの応答を解析できません：{e}",
+                &[("e", &e.to_string())],
+            )
+        })
     }
 
     /// Send a request; if the vault is locked, bring the app forward and wait for the user to unlock.
@@ -156,11 +252,18 @@ impl App {
             if resp["ok"].as_bool() == Some(true) {
                 return Ok(resp);
             }
-            let err = resp["error"].as_str().unwrap_or("未知错误").to_string();
+            let err = resp["error"].as_str().unwrap_or(tr("未知错误", "Unknown error", "不明なエラー")).to_string();
             match err.as_str() {
                 "locked" if !waited => {
                     waited = true;
-                    eprintln!("100Pass 已锁定，请在 App 里解锁（最多等 2 分钟）…");
+                    eprintln!(
+                        "{}",
+                        tr(
+                            "100Pass 已锁定，请在 App 里解锁（最多等 2 分钟）…",
+                            "100Pass is locked. Please unlock it in the app (waiting up to 2 minutes)…",
+                            "100Pass はロックされています。アプリでロックを解除してください（最大 2 分間待機します）…",
+                        )
+                    );
                     let _ = self.call_raw(json!({"cmd": "show"}));
                     let start = Instant::now();
                     loop {
@@ -170,13 +273,22 @@ impl App {
                             break;
                         }
                         if start.elapsed() > Duration::from_secs(120) {
-                            return Err("等待解锁超时".into());
+                            return Err(tr("等待解锁超时", "Timed out waiting for unlock", "ロック解除の待機がタイムアウトしました").into());
                         }
                     }
                 }
-                "locked" => return Err("100Pass 已锁定".into()),
-                "denied" => return Err("你在 100Pass 里拒绝了命令行访问".into()),
-                "not_initialized" => return Err("100Pass 还没有创建账户".into()),
+                "locked" => return Err(tr("100Pass 已锁定", "100Pass is locked", "100Pass はロックされています").into()),
+                "denied" => {
+                    return Err(tr(
+                        "你在 100Pass 里拒绝了命令行访问",
+                        "You denied command-line access in 100Pass",
+                        "100Pass でコマンドラインアクセスを拒否しました",
+                    )
+                    .into());
+                }
+                "not_initialized" => {
+                    return Err(tr("100Pass 还没有创建账户", "No account has been created in 100Pass yet", "100Pass でアカウントがまだ作成されていません").into());
+                }
                 _ => return Err(err),
             }
         }
@@ -188,6 +300,30 @@ impl App {
 }
 
 // ---------- fields ----------
+
+/// Standard card and identity fields: (name, 中文, English, 日本語).
+const STD_FIELDS: [(&str, &str, &str, &str); 10] = [
+    ("cardholder", "持卡人", "Cardholder", "名義人"),
+    ("number", "卡号", "Card number", "カード番号"),
+    ("expiry", "有效期", "Expiry", "有効期限"),
+    ("cvv", "安全码", "CVV", "セキュリティコード"),
+    ("pin", "密码", "PIN", "PIN"),
+    ("full_name", "姓名", "Full name", "氏名"),
+    ("id_number", "证件号", "ID number", "証明書番号"),
+    ("phone", "电话", "Phone", "電話番号"),
+    ("email", "邮箱", "Email", "メールアドレス"),
+    ("address", "地址", "Address", "住所"),
+];
+
+/// Chinese label of a standard field. Used to match field names typed as input (any language).
+fn label(name: &str) -> Option<&'static str> {
+    STD_FIELDS.iter().find(|f| f.0 == name).map(|f| f.1)
+}
+
+/// Label of a standard field in the current language, for display.
+fn field_label(name: &str) -> Option<&'static str> {
+    STD_FIELDS.iter().find(|f| f.0 == name).map(|f| tr(f.1, f.2, f.3))
+}
 
 /// The value of `field` in an item from `get`; `None` if the item has no such field.
 fn field_value(item: &Value, field: &str) -> Option<String> {
@@ -213,28 +349,25 @@ fn field_value(item: &Value, field: &str) -> Option<String> {
     })
 }
 
-fn label(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "cardholder" => "持卡人",
-        "number" => "卡号",
-        "expiry" => "有效期",
-        "cvv" => "安全码",
-        "pin" => "密码",
-        "full_name" => "姓名",
-        "id_number" => "证件号",
-        "phone" => "电话",
-        "email" => "邮箱",
-        "address" => "地址",
-        _ => return None,
-    })
-}
-
 /// Split `100pass://<item>/<field>`; the item may itself contain `/` (a URL), the field may not.
 fn parse_ref(r: &str) -> Result<(String, String), String> {
-    let rest = r.strip_prefix(SCHEME).ok_or_else(|| format!("引用要以 {SCHEME} 开头：{r}"))?;
-    let (item, field) = rest.rsplit_once('/').ok_or_else(|| format!("引用格式是 {SCHEME}<条目>/<字段>：{r}"))?;
+    let usage = || trf(
+        "引用格式是 {scheme}<条目>/<字段>：{r}",
+        "Reference format is {scheme}<item>/<field>: {r}",
+        "参照の形式は {scheme}<アイテム>/<フィールド> です：{r}",
+        &[("scheme", SCHEME), ("r", r)],
+    );
+    let rest = r.strip_prefix(SCHEME).ok_or_else(|| {
+        trf(
+            "引用要以 {scheme} 开头：{r}",
+            "A reference must start with {scheme}: {r}",
+            "参照は {scheme} で始まる必要があります：{r}",
+            &[("scheme", SCHEME), ("r", r)],
+        )
+    })?;
+    let (item, field) = rest.rsplit_once('/').ok_or_else(usage)?;
     if item.is_empty() || field.is_empty() {
-        return Err(format!("引用格式是 {SCHEME}<条目>/<字段>：{r}"));
+        return Err(usage());
     }
     Ok((item.to_string(), field.to_string()))
 }
@@ -266,7 +399,14 @@ fn parse_opts(args: &[String], with_value: &[&str]) -> Result<Opts, String> {
                     Some(v) => v,
                     None => {
                         i += 1;
-                        args.get(i).cloned().ok_or_else(|| format!("--{name} 需要一个值"))?
+                        args.get(i).cloned().ok_or_else(|| {
+                            trf(
+                                "--{name} 需要一个值",
+                                "--{name} needs a value",
+                                "--{name} には値が必要です",
+                                &[("name", name.as_str())],
+                            )
+                        })?
                     }
                 };
                 o.flags.insert(name, v);
@@ -276,7 +416,12 @@ fn parse_opts(args: &[String], with_value: &[&str]) -> Result<Opts, String> {
         } else if a == "-q" || a == "-l" || a == "-f" {
             let name = match a.as_str() { "-q" => "query", "-l" => "length", _ => "field" };
             i += 1;
-            o.flags.insert(name.into(), args.get(i).cloned().ok_or_else(|| format!("{a} 需要一个值"))?);
+            o.flags.insert(
+                name.into(),
+                args.get(i).cloned().ok_or_else(|| {
+                    trf("{flag} 需要一个值", "{flag} needs a value", "{flag} には値が必要です", &[("flag", a.as_str())])
+                })?,
+            );
         } else {
             o.positional.push(a.clone());
         }
@@ -291,13 +436,13 @@ fn print_json(v: &Value) {
 
 fn run(args: Vec<String>) -> Result<ExitCode, String> {
     let Some(cmd) = args.first().cloned() else {
-        print!("{HELP}");
+        print!("{}", help_text());
         return Ok(ExitCode::SUCCESS);
     };
     let rest = &args[1..];
     match cmd.as_str() {
         "help" | "-h" | "--help" => {
-            print!("{HELP}");
+            print!("{}", help_text());
             Ok(ExitCode::SUCCESS)
         }
         "version" | "-V" | "--version" => {
@@ -319,16 +464,34 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
                     "authorized": st["authorized"].as_bool().unwrap_or(false),
                 }));
             } else if !running {
-                println!("100Pass 桌面 App 没有运行");
+                println!("{}", tr("100Pass 桌面 App 没有运行", "The 100Pass desktop app is not running", "100Pass デスクトップアプリが起動していません"));
             } else {
-                let yes = |k: &str| if st[k].as_bool() == Some(true) { "是" } else { "否" };
-                println!("运行中: 是\n已解锁: {}\n已允许命令行访问: {}", yes("unlocked"), yes("authorized"));
+                let yes = |k: &str| {
+                    if st[k].as_bool() == Some(true) {
+                        tr("是", "Yes", "はい")
+                    } else {
+                        tr("否", "No", "いいえ")
+                    }
+                };
+                println!(
+                    "{}",
+                    trf(
+                        "运行中: 是\n已解锁: {unlocked}\n已允许命令行访问: {authorized}",
+                        "Running: Yes\nUnlocked: {unlocked}\nCommand-line access allowed: {authorized}",
+                        "実行中：はい\nロック解除：{unlocked}\nコマンドラインアクセスの許可：{authorized}",
+                        &[("unlocked", yes("unlocked")), ("authorized", yes("authorized"))],
+                    )
+                );
             }
             Ok(ExitCode::SUCCESS)
         }
         "generate" => {
             let o = parse_opts(rest, &["length"])?;
-            let length = o.flags.get("length").map(|l| l.parse::<usize>().map_err(|_| "--length 要是数字")).transpose()?;
+            let length = o
+                .flags
+                .get("length")
+                .map(|l| l.parse::<usize>().map_err(|_| tr("--length 要是数字", "--length must be a number", "--length は数値で指定してください")))
+                .transpose()?;
             let mut app = App::connect(true)?;
             let r = app.call(json!({"cmd": "generate", "length": length}))?;
             println!("{}", r["password"].as_str().unwrap_or(""));
@@ -339,7 +502,7 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
             let mut query = o.flags.get("query").cloned().unwrap_or_default();
             if cmd == "search" {
                 if o.positional.is_empty() {
-                    return Err("用法: 100pass search <关键词>".into());
+                    return Err(tr("用法: 100pass search <关键词>", "Usage: 100pass search <keyword>", "使い方：100pass search <キーワード>").into());
                 }
                 query = o.positional.join(" ");
             }
@@ -347,7 +510,12 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
             if let Some(k) = &kind
                 && !["login", "note", "card", "identity"].contains(&k.as_str())
             {
-                return Err(format!("不认识的类型 {k}，可选 login note card identity"));
+                return Err(trf(
+                    "不认识的类型 {kind}，可选 login note card identity",
+                    "Unknown type {kind}. Choose from: login note card identity",
+                    "不明な種類 {kind} です。指定できるのは login note card identity です",
+                    &[("kind", k.as_str())],
+                ));
             }
             let mut app = App::connect(true)?;
             let r = app.call(json!({"cmd": "list", "query": query, "kind": kind, "tag": o.flags.get("tag")}))?;
@@ -360,7 +528,7 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
                     println!("{}  {:<8}  {}  {}", i["id"].as_str().unwrap_or(""), i["kind"].as_str().unwrap_or(""), i["title"].as_str().unwrap_or(""), sub);
                 }
                 if items.is_empty() {
-                    eprintln!("没有条目");
+                    eprintln!("{}", tr("没有条目", "No items", "アイテムはありません"));
                 }
             }
             Ok(ExitCode::SUCCESS)
@@ -369,12 +537,17 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
             let o = parse_opts(rest, &["field"])?;
             let name = o.positional.join(" ");
             if name.trim().is_empty() {
-                return Err("用法: 100pass get <条目> [--field 字段]".into());
+                return Err(tr(
+                    "用法: 100pass get <条目> [--field 字段]",
+                    "Usage: 100pass get <item> [--field FIELD]",
+                    "使い方：100pass get <アイテム> [--field フィールド]",
+                )
+                .into());
             }
             let mut app = App::connect(true)?;
             let item = app.get_item(&name)?;
             if let Some(field) = o.flags.get("field") {
-                let v = field_value(&item, field).ok_or_else(|| format!("条目「{}」没有字段 {field}", item["title"].as_str().unwrap_or("")))?;
+                let v = field_value(&item, field).ok_or_else(|| no_field(&item, field))?;
                 println!("{v}");
                 return Ok(ExitCode::SUCCESS);
             }
@@ -384,11 +557,15 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
         }
         "read" => {
             let o = parse_opts(rest, &[])?;
-            let r = o.positional.first().ok_or("用法: 100pass read 100pass://<条目>/<字段>")?;
+            let r = o.positional.first().ok_or(tr(
+                "用法: 100pass read 100pass://<条目>/<字段>",
+                "Usage: 100pass read 100pass://<item>/<field>",
+                "使い方：100pass read 100pass://<アイテム>/<フィールド>",
+            ))?;
             let (item, field) = parse_ref(r)?;
             let mut app = App::connect(true)?;
             let it = app.get_item(&item)?;
-            let v = field_value(&it, &field).ok_or_else(|| format!("条目「{}」没有字段 {field}", it["title"].as_str().unwrap_or("")))?;
+            let v = field_value(&it, &field).ok_or_else(|| no_field(&it, &field))?;
             if io::stdout().is_terminal() { println!("{v}") } else { print!("{v}") }
             Ok(ExitCode::SUCCESS)
         }
@@ -396,17 +573,39 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
             let o = parse_opts(rest, &[])?;
             let name = o.positional.join(" ");
             if name.trim().is_empty() {
-                return Err("用法: 100pass totp <条目>".into());
+                return Err(tr("用法: 100pass totp <条目>", "Usage: 100pass totp <item>", "使い方：100pass totp <アイテム>").into());
             }
             let mut app = App::connect(true)?;
             let it = app.get_item(&name)?;
-            let code = it["totp"].as_str().ok_or_else(|| format!("条目「{}」没有设置一次性密码", it["title"].as_str().unwrap_or("")))?;
+            let code = it["totp"].as_str().ok_or_else(|| {
+                trf(
+                    "条目「{title}」没有设置一次性密码",
+                    "Item \"{title}\" has no one-time code set",
+                    "アイテム「{title}」にワンタイムパスワードが設定されていません",
+                    &[("title", it["title"].as_str().unwrap_or(""))],
+                )
+            })?;
             println!("{code}");
             Ok(ExitCode::SUCCESS)
         }
         "run" => run_command(rest),
-        other => Err(format!("不认识的命令 {other}，运行 100pass help 查看用法")),
+        other => Err(trf(
+            "不认识的命令 {cmd}，运行 100pass help 查看用法",
+            "Unknown command {cmd}. Run 100pass help for usage",
+            "不明なコマンド {cmd} です。100pass help で使い方を確認してください",
+            &[("cmd", other)],
+        )),
     }
+}
+
+/// Error for an item that has no field `field`.
+fn no_field(item: &Value, field: &str) -> String {
+    trf(
+        "条目「{title}」没有字段 {field}",
+        "Item \"{title}\" has no field {field}",
+        "アイテム「{title}」にフィールド {field} がありません",
+        &[("title", item["title"].as_str().unwrap_or("")), ("field", field)],
+    )
 }
 
 fn show_item(mut item: Value, reveal: bool, as_json: bool) {
@@ -428,37 +627,46 @@ fn show_item(mut item: Value, reveal: bool, as_json: bool) {
         return;
     }
     let s = |k: &str| item[k].as_str().unwrap_or("").to_string();
+    // Label column width: CJK labels are short; English and Japanese labels need more room.
+    let w = if lang() == Lang::Zh { 8 } else { 14 };
     let line = |label: &str, v: &str| {
         if !v.is_empty() {
-            println!("{label:<8}{v}");
+            println!("{label:<w$}{v}");
         }
     };
-    line("标题", &s("title"));
+    line(tr("标题", "Title", "タイトル"), &s("title"));
     line("ID", &s("id"));
-    line("类型", &s("kind"));
-    line("用户名", &s("username"));
-    line("密码", &s("password"));
+    line(tr("类型", "Type", "種類"), &s("kind"));
+    line(tr("用户名", "Username", "ユーザー名"), &s("username"));
+    line(tr("密码", "Password", "パスワード"), &s("password"));
     if let Some(urls) = item["urls"].as_array() {
         for u in urls.iter().filter_map(Value::as_str) {
-            line("网址", u);
+            line("URL", u);
         }
     }
-    line("验证码", &s("totp"));
+    line(tr("验证码", "One-time code", "ワンタイムパスワード"), &s("totp"));
     if let Some(fields) = item["fields"].as_array() {
         for f in fields {
             let name = f["name"].as_str().unwrap_or("");
-            line(label(name).unwrap_or(name), f["value"].as_str().unwrap_or(""));
+            line(field_label(name).unwrap_or(name), f["value"].as_str().unwrap_or(""));
         }
     }
     if let Some(tags) = item["tags"].as_array().filter(|t| !t.is_empty()) {
-        line("标签", &tags.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
+        line(tr("标签", "Tags", "タグ"), &tags.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
     }
     let notes = s("notes");
     if !notes.is_empty() {
-        println!("备注\n{notes}");
+        println!("{}\n{notes}", tr("备注", "Notes", "メモ"));
     }
     if !reveal && item["password"].as_str() == Some(HIDDEN) {
-        eprintln!("\n（密码已隐藏：加 --reveal 显示，或用 --field password 只输出密码）");
+        eprintln!(
+            "\n{}",
+            tr(
+                "（密码已隐藏：加 --reveal 显示，或用 --field password 只输出密码）",
+                "(Password hidden: add --reveal to show it, or use --field password to print only the password)",
+                "（パスワードは非表示です：--reveal を付けると表示、--field password でパスワードだけを出力できます）",
+            )
+        );
     }
 }
 
@@ -470,7 +678,12 @@ fn run_command(args: &[String]) -> Result<ExitCode, String> {
         cmdline = o.positional.clone();
     }
     let Some((program, cmd_args)) = cmdline.split_first() else {
-        return Err("用法: 100pass run -- <命令> [参数...]".into());
+        return Err(tr(
+            "用法: 100pass run -- <命令> [参数...]",
+            "Usage: 100pass run -- <command> [args...]",
+            "使い方：100pass run -- <コマンド> [引数...]",
+        )
+        .into());
     };
     let refs: Vec<(String, String)> =
         std::env::vars().filter(|(_, v)| v.starts_with(SCHEME)).collect();
@@ -480,28 +693,36 @@ fn run_command(args: &[String]) -> Result<ExitCode, String> {
         let mut app = App::connect(true)?;
         let mut cache: HashMap<String, Value> = HashMap::new();
         for (key, r) in refs {
-            let (item, field) = parse_ref(&r).map_err(|e| format!("环境变量 {key}：{e}"))?;
+            let env_err = |e: String| trf("环境变量 {key}：{e}", "Environment variable {key}: {e}", "環境変数 {key}：{e}", &[("key", key.as_str()), ("e", e.as_str())]);
+            let (item, field) = parse_ref(&r).map_err(env_err)?;
             if !cache.contains_key(&item) {
-                let it = app.get_item(&item).map_err(|e| format!("环境变量 {key}：{e}"))?;
+                let it = app.get_item(&item).map_err(env_err)?;
                 cache.insert(item.clone(), it);
             }
-            let v = field_value(&cache[&item], &field)
-                .ok_or_else(|| format!("环境变量 {key}：条目「{item}」没有字段 {field}"))?;
+            let v = field_value(&cache[&item], &field).ok_or_else(|| {
+                trf(
+                    "环境变量 {key}：条目「{item}」没有字段 {field}",
+                    "Environment variable {key}: item \"{item}\" has no field {field}",
+                    "環境変数 {key}：アイテム「{item}」にフィールド {field} がありません",
+                    &[("key", key.as_str()), ("item", item.as_str()), ("field", field.as_str())],
+                )
+            })?;
             if v.len() >= 3 {
                 secrets.push(v.clone());
             }
             env.push((key, v));
         }
     }
+    let cannot_run = |e: io::Error| trf("无法运行 {program}：{e}", "Cannot run {program}: {e}", "{program} を実行できません：{e}", &[("program", program.as_str()), ("e", &e.to_string())]);
     let mut command = std::process::Command::new(program);
     command.args(cmd_args).envs(env);
     if o.flags.contains_key("no-mask") || secrets.is_empty() {
-        let status = command.status().map_err(|e| format!("无法运行 {program}：{e}"))?;
+        let status = command.status().map_err(cannot_run)?;
         return Ok(exit_code(status));
     }
     // Mask secrets that the command prints, so they don't end up in logs or an AI's context.
     command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
-    let mut child = command.spawn().map_err(|e| format!("无法运行 {program}：{e}"))?;
+    let mut child = command.spawn().map_err(cannot_run)?;
     secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
@@ -586,5 +807,21 @@ mod tests {
         assert_eq!(o.flags["query"], "x");
         assert_eq!(o.rest, vec!["env", "-i"]);
         assert!(parse_opts(&["--field".to_string()], &["field"]).is_err());
+    }
+
+    #[test]
+    fn help_texts_list_the_same_commands() {
+        let cmds = |h: &str| h.lines().filter(|l| l.starts_with("  100pass ")).count();
+        assert_eq!(cmds(HELP_ZH), 8);
+        assert_eq!(cmds(HELP_EN), cmds(HELP_ZH));
+        assert_eq!(cmds(HELP_JA), cmds(HELP_ZH));
+    }
+
+    #[test]
+    fn standard_field_labels_are_known() {
+        for (name, zh, _, _) in STD_FIELDS {
+            assert_eq!(label(name), Some(zh));
+        }
+        assert_eq!(label("nope"), None);
     }
 }

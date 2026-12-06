@@ -3,7 +3,7 @@ name = "pass100-cli"
 description = "100Pass command-line tool: read items from the running 100Pass desktop app"
 edition.workspace = true
 license.workspace = true
-version = "0.1.11"
+version = "0.1.12"
 
 [[bin]]
 name = "pass100-cli"
@@ -13,3 +13,4 @@ path = "src/main.rs"
 interprocess = "2.4.10"
 serde_json = "1.0.154"
 vault-core = { version = "0.1.0", path = "../vault-core" }
+sys-locale = "0.3"

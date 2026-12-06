@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use super::{ParsedImport, Source};
 use crate::error::{Error, Result};
+use crate::i18n::{tr, trf};
 use crate::model::{Field, ItemData, ItemKind};
 
 /// Upper bound for the decompressed JSON, guarding against zip bombs.
@@ -13,18 +14,28 @@ const MAX_DATA_BYTES: u64 = 256 * 1024 * 1024;
 
 pub fn parse(bytes: &[u8]) -> Result<ParsedImport> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
-        .map_err(|_| Error::Import("1PUX 文件已损坏（不是有效的压缩包）".into()))?;
+        .map_err(|_| {
+            Error::Import(tr(
+                "1PUX 文件已损坏（不是有效的压缩包）",
+                "The 1PUX file is damaged (it is not a valid archive)",
+                "1PUX ファイルが破損しています（有効な圧縮ファイルではありません）",
+            ).into())
+        })?;
     let mut entry = match archive.by_name("export.data") {
         Ok(e) => e,
         Err(zip::result::ZipError::FileNotFound) => {
-            return Err(Error::Import(
-                "压缩包里没有 export.data，不是 1Password 的 .1pux 导出文件".into(),
-            ));
+            return Err(Error::Import(tr(
+                "压缩包里没有 export.data，不是 1Password 的 .1pux 导出文件",
+                "The archive has no export.data file, so it is not a 1Password .1pux export",
+                "アーカイブに export.data がありません。1Password の .1pux エクスポートファイルではありません",
+            ).into()));
         }
         Err(_) => {
-            return Err(Error::Import(
-                "无法读取 1PUX 里的数据（可能设置了压缩包密码，暂不支持）。请在 1Password 里导出不加密的 1PUX".into(),
-            ));
+            return Err(Error::Import(tr(
+                "无法读取 1PUX 里的数据（可能设置了压缩包密码，暂不支持）。请在 1Password 里导出不加密的 1PUX",
+                "Could not read the data in the 1PUX file (it may be password-protected, which is not supported). In 1Password, export an unencrypted 1PUX",
+                "1PUX のデータを読み取れません（アーカイブにパスワードが設定されている可能性があり、未対応です）。1Password で暗号化されていない 1PUX をエクスポートしてください",
+            ).into()));
         }
     };
     let mut buf = Vec::new();
@@ -32,9 +43,21 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedImport> {
         .by_ref()
         .take(MAX_DATA_BYTES)
         .read_to_end(&mut buf)
-        .map_err(|_| Error::Import("1PUX 数据读取失败，文件可能已损坏".into()))?;
+        .map_err(|_| {
+            Error::Import(tr(
+                "1PUX 数据读取失败，文件可能已损坏",
+                "Failed to read the 1PUX data; the file may be damaged",
+                "1PUX のデータを読み取れませんでした。ファイルが破損している可能性があります",
+            ).into())
+        })?;
     let v: Value = serde_json::from_slice(&buf)
-        .map_err(|_| Error::Import("1PUX 里的 export.data 不是有效的 JSON".into()))?;
+        .map_err(|_| {
+            Error::Import(tr(
+                "1PUX 里的 export.data 不是有效的 JSON",
+                "export.data in the 1PUX file is not valid JSON",
+                "1PUX の export.data は有効な JSON ではありません",
+            ).into())
+        })?;
     parse_data(&v)
 }
 
@@ -61,7 +84,13 @@ fn value_text(x: &Value) -> String {
 fn parse_data(v: &Value) -> Result<ParsedImport> {
     let accounts = v["accounts"]
         .as_array()
-        .ok_or_else(|| Error::Import("1PUX 的数据结构不对（缺少 accounts）".into()))?;
+        .ok_or_else(|| {
+            Error::Import(tr(
+                "1PUX 的数据结构不对（缺少 accounts）",
+                "The 1PUX data structure is wrong (accounts is missing)",
+                "1PUX のデータ構造が正しくありません（accounts がありません）",
+            ).into())
+        })?;
     let mut out = ParsedImport {
         source: Some(Source::OnePassword),
         ..Default::default()
@@ -106,10 +135,10 @@ fn convert_item(it: &Value, vault_name: &str, warnings: &mut Vec<String>) -> Ite
         d.tags.push(vault_name.to_string());
     }
     if it["trashed"].as_bool() == Some(true) {
-        d.tags.push("回收站".into());
+        d.tags.push(tr("回收站", "Trash", "ゴミ箱").into());
     }
     if it["state"].as_str() == Some("archived") {
-        d.tags.push("已归档".into());
+        d.tags.push(tr("已归档", "Archived", "アーカイブ済み").into());
     }
 
     for f in det["loginFields"].as_array().into_iter().flatten() {
@@ -121,7 +150,7 @@ fn convert_item(it: &Value, vault_name: &str, warnings: &mut Vec<String>) -> Ite
                 let name = str_of(&f["name"]);
                 d.fields.push(Field {
                     name: if name.is_empty() {
-                        "字段".into()
+                        tr("字段", "Field", "フィールド").into()
                     } else {
                         name
                     },
@@ -152,7 +181,7 @@ fn convert_item(it: &Value, vault_name: &str, warnings: &mut Vec<String>) -> Ite
                     d.totp = value;
                 } else {
                     d.fields.push(Field {
-                        name: label_or(&label, &sec_title, "一次性密码"),
+                        name: label_or(&label, &sec_title, tr("一次性密码", "One-time password", "ワンタイムパスワード")),
                         value,
                         secret: false,
                     });
@@ -183,9 +212,11 @@ fn convert_item(it: &Value, vault_name: &str, warnings: &mut Vec<String>) -> Ite
         _ => ItemKind::Note,
     };
     if category == "006" {
-        warnings.push(format!(
-            "「{}」是文档类条目，文件内容未导入（其它信息已保留）",
-            d.title
+        warnings.push(trf(
+            "「{name}」是文档类条目，文件内容未导入（其它信息已保留）",
+            "“{name}” is a document item, so its file content was not imported (other details were kept)",
+            "「{name}」はドキュメント項目のため、ファイルの内容は読み込まれていません（その他の情報は保持されています）",
+            &[("name", &d.title)],
         ));
     }
     if d.title.is_empty() {
@@ -193,7 +224,7 @@ fn convert_item(it: &Value, vault_name: &str, warnings: &mut Vec<String>) -> Ite
             .urls
             .first()
             .and_then(|u| crate::url::host_of(u))
-            .unwrap_or_else(|| "未命名".into());
+            .unwrap_or_else(|| tr("未命名", "Untitled", "無題").into());
     }
     d
 }
@@ -202,7 +233,7 @@ fn label_or(label: &str, section: &str, fallback: &str) -> String {
     [label, section, fallback]
         .into_iter()
         .find(|s| !s.is_empty())
-        .unwrap_or("字段")
+        .unwrap_or(tr("字段", "Field", "フィールド"))
         .to_string()
 }
 

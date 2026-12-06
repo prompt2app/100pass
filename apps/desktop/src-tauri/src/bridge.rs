@@ -149,7 +149,7 @@ fn handle(app: &AppHandle, req: Request) -> Result<Value, String> {
     if req.cmd == "status" {
         // The newest extension version the official site lists, so the popup can suggest updating.
         let latest_extension = crate::update::latest().map(|l| l.extension).filter(|v| !v.is_empty());
-        return Ok(json!({"ok": true, "unlocked": s.vault.is_unlocked(), "initialized": s.vault.is_initialized(), "latest_extension": latest_extension}));
+        return Ok(json!({"ok": true, "unlocked": s.vault.is_unlocked(), "initialized": s.vault.is_initialized(), "latest_extension": latest_extension, "lang": vault_core::i18n::lang().code()}));
     }
     if !s.vault.is_unlocked() {
         if !s.vault.is_initialized() {
@@ -193,6 +193,28 @@ fn handle(app: &AppHandle, req: Request) -> Result<Value, String> {
                 .collect();
             Ok(json!({"ok": true, "items": list}))
         }
+        // Bank / credit cards for a payment form, without secrets (number masked).
+        "cards" => {
+            let f = vault_core::ListFilter { kind: Some(ItemKind::Card), ..Default::default() };
+            let list: Vec<Value> = v
+                .list(&f)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .take(50)
+                .map(|i| json!({"id": i.id, "title": i.title, "username": i.subtitle, "brand": i.card_brand}))
+                .collect();
+            Ok(json!({"ok": true, "items": list}))
+        }
+        // Card details for filling. Cards are not tied to a site (any shop can take them); the extension
+        // asks only after a real click on 填充, and only frames that show card fields receive them.
+        "fill_card" => {
+            let item = v.get(&req.id).map_err(|e| e.to_string())?;
+            if item.data.kind != ItemKind::Card {
+                return Err("not_a_card".into());
+            }
+            let c = vault_core::model::card_fill(&item.data);
+            Ok(json!({"ok": true, "number": c.number, "holder": c.holder, "exp_month": c.exp_month, "exp_year": c.exp_year, "cvv": c.cvv}))
+        }
         // Search everything (popup), still without secrets.
         "search" => {
             let f = vault_core::ListFilter { query: req.query.clone(), ..Default::default() };
@@ -221,6 +243,8 @@ fn handle(app: &AppHandle, req: Request) -> Result<Value, String> {
                 "username" => item.data.username.clone(),
                 "password" => item.data.password.clone(),
                 "totp" => totp::code_now(&item.data.totp).map_err(|e| e.to_string())?.code,
+                "card_number" => vault_core::model::card_fill(&item.data).number,
+                "card_cvv" => vault_core::model::card_fill(&item.data).cvv,
                 _ => return Err("bad field".into()),
             };
             drop(s);
@@ -316,7 +340,16 @@ fn host_binary() -> Result<std::path::PathBuf, String> {
     let dir = exe.parent().ok_or("no exe dir")?;
     let name = if cfg!(windows) { "pass100-native-host.exe" } else { "pass100-native-host" };
     let p = dir.join(name);
-    if p.exists() { Ok(p) } else { Err(format!("找不到浏览器连接程序：{}", p.display())) }
+    if p.exists() {
+        Ok(p)
+    } else {
+        Err(vault_core::i18n::trf(
+            "找不到浏览器连接程序：{path}",
+            "Browser connector not found: {path}",
+            "ブラウザ連携プログラムが見つかりません：{path}",
+            &[("path", &p.display().to_string())],
+        ))
+    }
 }
 
 fn manifest_json(host: &std::path::Path) -> String {
@@ -410,7 +443,12 @@ pub fn install_native_host() -> Result<Vec<String>, String> {
     }
 
     if done.is_empty() {
-        return Err("没有找到 Chrome / Edge 浏览器".into());
+        return Err(vault_core::i18n::tr(
+            "没有找到 Chrome / Edge 浏览器",
+            "Chrome or Edge browser not found",
+            "Chrome / Edge ブラウザが見つかりません",
+        )
+        .into());
     }
     Ok(done)
 }

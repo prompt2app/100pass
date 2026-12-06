@@ -6,6 +6,7 @@ pub mod audit;
 pub mod crypto;
 pub mod error;
 pub mod generator;
+pub mod i18n;
 pub mod import;
 pub mod ipc;
 pub mod model;

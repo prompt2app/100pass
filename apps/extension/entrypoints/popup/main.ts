@@ -2,6 +2,8 @@
 // then everything), the selected item on the right. Secrets never reach the popup: copying is done by
 // the desktop app, and filling goes straight from the desktop app to the page.
 
+import { t, loadLang, watchLang, getLang } from "../../utils/i18n";
+
 type Item = { id: string; title: string; username: string; url?: string | null; kind?: string; has_totp?: boolean };
 type Reply = { ok: boolean; error?: string; [k: string]: any };
 
@@ -62,7 +64,7 @@ function generatorPane() {
   const regen = async () => {
     const r = await send({ type: "generate", options: opts });
     code.textContent = r.ok ? r.password : "";
-    err.textContent = r.ok ? "" : r.error === "choose at least one character set" ? "至少要有一种可用字符" : r.error ?? "生成失败";
+    err.textContent = r.ok ? "" : r.error === "choose at least one character set" ? t("popup.gen.noCharset") : r.error ?? t("popup.gen.failed");
   };
   let timer = 0;
   const changed = () => {
@@ -75,16 +77,16 @@ function generatorPane() {
   const len = h("input", { type: "range", min: "8", max: "64" });
   len.oninput = () => {
     opts.length = +len.value;
-    lenLabel.textContent = `长度 ${opts.length}`;
+    lenLabel.textContent = t("popup.gen.length", { n: opts.length });
     changed();
   };
   const checks = (
     [
-      ["uppercase", "大写"],
-      ["lowercase", "小写"],
-      ["digits", "数字"],
-      ["symbols", "符号"],
-      ["avoid_ambiguous", "排除易混字符"],
+      ["uppercase", t("popup.gen.uppercase")],
+      ["lowercase", t("popup.gen.lowercase")],
+      ["digits", t("popup.gen.digits")],
+      ["symbols", t("popup.gen.symbols")],
+      ["avoid_ambiguous", t("popup.gen.avoidAmbiguous")],
     ] as const
   ).map(([k, label]) => {
     const box = h("input", { type: "checkbox" });
@@ -95,26 +97,26 @@ function generatorPane() {
     };
     return { k, box, el: h("label", { className: "check" }, box, label) };
   });
-  const symbolsInput = h("input", { type: "text", placeholder: `默认 ${DEFAULT_SYMBOLS}`, spellcheck: false });
+  const symbolsInput = h("input", { type: "text", placeholder: t("popup.gen.symbolsHint", { symbols: DEFAULT_SYMBOLS }), spellcheck: false });
   symbolsInput.oninput = () => {
     opts.symbol_set = symbolsInput.value;
     changed();
   };
-  const excludeInput = h("input", { type: "text", placeholder: "例如 {}[]<>", spellcheck: false });
+  const excludeInput = h("input", { type: "text", placeholder: t("popup.gen.excludeHint"), spellcheck: false });
   excludeInput.oninput = () => {
     opts.exclude = excludeInput.value;
     changed();
   };
   const sync = () => {
     len.value = String(opts.length);
-    lenLabel.textContent = `长度 ${opts.length}`;
+    lenLabel.textContent = t("popup.gen.length", { n: opts.length });
     for (const c of checks) c.box.checked = opts[c.k];
     symbolsInput.value = opts.symbol_set;
     symbolsInput.disabled = !opts.symbols;
     excludeInput.value = opts.exclude;
   };
   const reset = h("button", {
-    textContent: "恢复默认",
+    textContent: t("popup.gen.reset"),
     onclick: () => {
       opts = { ...GEN_DEFAULTS };
       sync();
@@ -133,18 +135,18 @@ function generatorPane() {
   return h(
     "div",
     { className: "detail" },
-    h("div", { className: "dhead" }, h("div", { className: "av big gen-av" }, "🔑"), h("h2", {}, "密码生成器")),
+    h("div", { className: "dhead" }, h("div", { className: "av big gen-av" }, "🔑"), h("h2", {}, t("popup.generator"))),
     h("div", { className: "gen" }, code, err),
     h(
       "div",
       { className: "actions" },
-      h("button", { textContent: "换一个", onclick: regen }),
+      h("button", { textContent: t("popup.gen.regenerate"), onclick: regen }),
       h("button", {
         className: "p",
-        textContent: "复制",
+        textContent: t("common.copy"),
         onclick: async () => {
           await navigator.clipboard.writeText(code.textContent ?? "");
-          toast("已复制");
+          toast(t("popup.copied"));
         },
       }),
     ),
@@ -153,50 +155,71 @@ function generatorPane() {
       { className: "gen-rules" },
       h("label", { className: "slider" }, lenLabel, len),
       h("div", { className: "checks" }, ...checks.map((c) => c.el)),
-      h("label", { className: "field" }, h("span", {}, "可用符号"), symbolsInput),
-      h("label", { className: "field" }, h("span", {}, "不使用的字符"), excludeInput),
+      h("label", { className: "field" }, h("span", {}, t("popup.gen.symbolsLabel")), symbolsInput),
+      h("label", { className: "field" }, h("span", {}, t("popup.gen.excludeLabel")), excludeInput),
       h("div", { className: "actions" }, reset),
     ),
   );
 }
 
+const COPY_LABEL = { username: "fields.username", password: "fields.password", card_number: "fields.cardNumber", card_cvv: "fields.cvv" } as const;
+
 function detailPane(it: Item, onSite: boolean) {
-  const copy = (field: "username" | "password", label: string) => async () => {
+  const copy = (field: keyof typeof COPY_LABEL) => async () => {
     const r = await send({ type: "copy", id: it.id, field });
-    toast(r.ok ? `已复制${label}，30 秒后清除` : "复制失败");
+    toast(r.ok ? t("popup.copiedField", { field: t(COPY_LABEL[field]) }) : t("popup.copyFailed"));
   };
   const fill = (submit: boolean, mode = "login") => async () => {
     const r = await send({ type: "fill-tab", id: it.id, submit, mode });
     if (r.ok) window.close();
-    else toast("填充失败");
+    else toast(t("popup.fillFailed"));
   };
   const top: HTMLElement[] = [];
-  if (onSite) {
-    if (it.has_totp) top.push(h("button", { textContent: "填验证码", onclick: fill(false, "totp") }));
-    top.push(h("button", { textContent: "只填充", onclick: fill(false) }), h("button", { className: "p", textContent: "登录", onclick: fill(true) }));
+  if (it.kind === "card") {
+    // Cards fit any shop: fill into the payment form of the current tab (all frames that show card boxes).
+    top.push(
+      h("button", {
+        className: "p",
+        textContent: t("popup.fillCard"),
+        onclick: async () => {
+          const r = await send({ type: "fill-card-tab", id: it.id });
+          if (r.ok) window.close();
+          else toast(r.error === "no_card_field" ? t("content.hintNoCardField") : t("popup.fillFailed"));
+        },
+      }),
+    );
+  } else if (onSite) {
+    if (it.has_totp) top.push(h("button", { textContent: t("common.fillCode"), onclick: fill(false, "totp") }));
+    top.push(h("button", { textContent: t("common.fillOnly"), onclick: fill(false) }), h("button", { className: "p", textContent: t("common.login"), onclick: fill(true) }));
   } else if (it.url) {
     const url = /^[a-z]+:\/\//i.test(it.url) ? it.url : `https://${it.url}`;
-    top.push(h("button", { className: "p outline", textContent: "打开网站", onclick: () => chrome.tabs.create({ url }).then(() => window.close()) }));
+    top.push(h("button", { className: "p outline", textContent: t("popup.openSite"), onclick: () => chrome.tabs.create({ url }).then(() => window.close()) }));
   }
 
   const rows = h("div", { className: "fields" });
-  if (it.username) {
+  const row = (label: string, value: string, field: keyof typeof COPY_LABEL, mono = false) =>
+    h("div", { className: "frow", onclick: copy(field), title: t("popup.clickToCopy") }, h("div", { className: "fl" }, label), h("div", { className: `fv${mono ? " mono" : ""}` }, value), h("span", { className: "fc" }, t("common.copy")));
+  if (it.kind === "card") {
+    // The number is shown masked; copying is done by the desktop app (cleared from the clipboard later).
+    rows.append(row(t("fields.cardNumber"), it.username || "••••", "card_number", true), row(t("fields.cvv"), "•••", "card_cvv", true));
+  } else if (it.username) {
     rows.append(
-      h("div", { className: "frow", onclick: copy("username", "用户名"), title: "点击复制" }, h("div", { className: "fl" }, "用户名"), h("div", { className: "fv" }, it.username), h("span", { className: "fc" }, "复制")),
+      h("div", { className: "frow", onclick: copy("username"), title: t("popup.clickToCopy") }, h("div", { className: "fl" }, t("fields.username")), h("div", { className: "fv" }, it.username), h("span", { className: "fc" }, t("common.copy"))),
     );
   }
   if (!it.kind || it.kind === "login") {
     rows.append(
-      h("div", { className: "frow", onclick: copy("password", "密码"), title: "点击复制" }, h("div", { className: "fl" }, "密码"), h("div", { className: "fv mono" }, "••••••••••"), h("span", { className: "fc" }, "复制")),
+      h("div", { className: "frow", onclick: copy("password"), title: t("popup.clickToCopy") }, h("div", { className: "fl" }, t("fields.password")), h("div", { className: "fv mono" }, "••••••••••"), h("span", { className: "fc" }, t("common.copy"))),
     );
   }
 
-  const pane = h("div", { className: "detail" }, h("div", { className: "dtop" }, ...top), h("div", { className: "dhead" }, avatar(it, true), h("h2", {}, it.title || "（无标题）")));
+  const pane = h("div", { className: "detail" }, h("div", { className: "dtop" }, ...top), h("div", { className: "dhead" }, avatar(it, true), h("h2", {}, it.title || t("common.untitled"))));
   if (rows.childElementCount) pane.append(rows);
   if (it.url) {
-    pane.append(h("div", { className: "site" }, h("div", { className: "fl" }, "网站"), h("div", { className: "fv link", title: it.url }, it.url)));
+    pane.append(h("div", { className: "site" }, h("div", { className: "fl" }, t("fields.website")), h("div", { className: "fv link", title: it.url }, it.url)));
   }
-  if (it.kind && it.kind !== "login") pane.append(h("p", { className: "muted" }, "这类条目请在桌面 App 里查看。"));
+  if (it.kind === "card") pane.append(h("p", { className: "muted" }, t("popup.cardHint")));
+  else if (it.kind && it.kind !== "login") pane.append(h("p", { className: "muted" }, t("popup.nonLoginHint")));
   return pane;
 }
 
@@ -215,50 +238,53 @@ function updateNotice(latest?: string | null) {
   return h(
     "div",
     { className: "update" },
-    `插件有新版本 ${latest}（当前 ${mine}）`,
-    h("a", { href: "#", textContent: "下载", onclick: (e: Event) => { e.preventDefault(); chrome.tabs.create({ url: "https://prompt2app.dev/apps/100pass/" }).then(() => window.close()); } }),
+    t("popup.updateAvailable", { latest, mine }),
+    h("a", { href: "#", textContent: t("popup.download"), onclick: (e: Event) => { e.preventDefault(); chrome.tabs.create({ url: "https://prompt2app.dev/apps/100pass/" }).then(() => window.close()); } }),
   );
 }
 
 async function render() {
   const st = await send({ type: "status" });
+  // The background stores the desktop app's language before answering the status request.
+  await loadLang();
+  document.documentElement.lang = { zh: "zh-CN", en: "en", ja: "ja" }[getLang()];
   app.replaceChildren();
   document.body.classList.remove("wide");
   const notice = st.ok ? updateNotice(st.latest_extension) : null;
   if (!st.ok) {
-    stateEl.textContent = "未连接";
+    stateEl.textContent = t("popup.notConnected");
     const notRunning = st.error === "app_not_running";
     app.append(
       h(
         "p",
         { className: "msg" },
         notRunning
-          ? "100Pass 桌面 App 没有运行。"
-          : "还没连上 100Pass 桌面 App。请先安装并打开桌面 App，在「设置 → 浏览器插件」里点「连接浏览器」，然后重启浏览器。",
+          ? t("popup.appNotRunning")
+          : t("popup.connectHelp"),
       ),
     );
-    if (notRunning) app.append(h("button", { className: "p big", textContent: "打开 100Pass", onclick: () => send({ type: "show" }) }));
+    if (notRunning) app.append(h("button", { className: "p big", textContent: t("popup.openApp"), onclick: () => send({ type: "show" }) }));
     return;
   }
   if (!st.initialized) {
-    stateEl.textContent = "未设置";
-    app.append(h("p", { className: "msg" }, "请先在 100Pass 桌面 App 里创建账户。"));
+    stateEl.textContent = t("popup.notSetUp");
+    app.append(h("p", { className: "msg" }, t("popup.createAccount")));
     return;
   }
   if (!st.unlocked) {
     if (notice) app.append(notice);
-    stateEl.textContent = "🔒 已锁定";
+    stateEl.textContent = t("popup.lockedState");
     app.append(
-      h("p", { className: "msg" }, "100Pass 已锁定。请在桌面 App 里输入主密码解锁。"),
-      h("button", { className: "p big", textContent: "打开 100Pass 解锁", onclick: () => send({ type: "show" }).then(() => window.close()) }),
+      h("p", { className: "msg" }, t("popup.lockedMessage")),
+      h("button", { className: "p big", textContent: t("popup.openToUnlock"), onclick: () => send({ type: "show" }).then(() => window.close()) }),
     );
     return;
   }
   stateEl.textContent = "";
   document.body.classList.add("wide");
 
-  const search = h("input", { placeholder: "搜索 100Pass", autofocus: true, className: "search" });
-  const genBtn = h("button", { className: "icon-btn", title: "密码生成器", textContent: "🔑" });
+  const search = h("input", { placeholder: t("popup.searchPlaceholder"), autofocus: true, className: "search" });
+  const genBtn = h("button", { className: "icon-btn", title: t("popup.generator"), textContent: "🔑" });
   const list = h("div", { className: "list" });
   const right = h("div", { className: "right" });
   if (notice) app.append(notice);
@@ -280,7 +306,7 @@ async function render() {
       "div",
       { className: "row", tabIndex: 0 },
       avatar(it),
-      h("div", { className: "txt" }, h("div", { className: "t" }, it.title || "（无标题）"), h("div", { className: "s" }, it.username || hostOf(it.url))),
+      h("div", { className: "txt" }, h("div", { className: "t" }, it.title || t("common.untitled")), h("div", { className: "s" }, it.username || hostOf(it.url))),
     );
     row.addEventListener("click", () => select(it, row));
     return row;
@@ -300,7 +326,7 @@ async function render() {
     }
     if (first) select(...first);
     else {
-      list.append(h("div", { className: "empty" }, "没有找到"));
+      list.append(h("div", { className: "empty" }, t("popup.noResults")));
       right.replaceChildren();
     }
   };
@@ -308,9 +334,12 @@ async function render() {
   const loadAll = async () => {
     const all = await send({ type: "search", query: "" });
     const allItems: Item[] = (all.ok ? all.items : []).filter((i: Item) => !siteIds.has(i.id));
+    // On a payment page, the cards come first.
+    const cards = site.card_page ? allItems.filter((i) => i.kind === "card") : [];
     show([
-      ["当前网站", siteItems.map((i) => ({ ...i, kind: "login" }))],
-      ["所有条目", allItems],
+      [t("popup.groupCards"), cards],
+      [t("popup.groupThisSite"), siteItems.map((i) => ({ ...i, kind: "login" }))],
+      [t("popup.groupAll"), allItems.filter((i) => !cards.includes(i))],
     ]);
   };
   await loadAll();
@@ -328,7 +357,7 @@ async function render() {
       const q = search.value.trim();
       if (!q) return loadAll();
       const r = await send({ type: "search", query: q });
-      show([["搜索结果", r.ok ? r.items : []]]);
+      show([[t("popup.groupResults"), r.ok ? r.items : []]]);
     }, 150);
   });
   search.addEventListener("keydown", (e) => {
@@ -347,4 +376,5 @@ async function render() {
   search.focus();
 }
 
+watchLang();
 render();

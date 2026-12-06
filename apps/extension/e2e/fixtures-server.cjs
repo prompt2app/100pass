@@ -308,6 +308,52 @@ document.getElementById("ok").onclick = function () {
     );
   },
 
+  // ----- payment pages (shop.paytest.localhost) -----
+  // English checkout with autocomplete="cc-*", one MM / YY box, CVC in a password box.
+  "/checkout": () =>
+    page(
+      "checkout",
+      `<h3>Checkout</h3><form id="pay" action="/done" method="post">
+  <label>Email<input id="em" name="email" autocomplete="email"></label>
+  <label>Card number<input id="cn" name="cardnumber" autocomplete="cc-number" placeholder="1234 1234 1234 1234"></label>
+  <label>Name on card<input id="ch" name="ccname" autocomplete="cc-name"></label>
+  <input id="ce" name="exp-date" placeholder="MM / YY" autocomplete="cc-exp">
+  <input id="cv" type="password" name="cvc" placeholder="CVC" autocomplete="cc-csc">
+  <button id="paybtn">Pay</button></form>`,
+    ),
+  // Chinese bind-card page: no autocomplete, labels only, month / year selects, 安全码 in a password box.
+  "/checkout-cn": () => {
+    const opt = (vals) => vals.map((v) => `<option value="${v}">${v}</option>`).join("");
+    const months = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0"));
+    const years = Array.from({ length: 10 }, (_, i) => String(2026 + i));
+    return page(
+      "checkout-cn",
+      `<h3>绑定银行卡</h3><div class="pay">
+  <label for="k">银行卡号</label><input id="k" name="bankCardNo">
+  <label for="hn">持卡人</label><input id="hn" name="holderName">
+  <label for="m">有效期 月</label><select id="m" name="expMonth"><option value="">月</option>${opt(months)}</select>
+  <label for="y">年</label><select id="y" name="expYear"><option value="">年</option>${opt(years)}</select>
+  <label for="sc">安全码</label><input id="sc" name="safeCode" type="password" maxlength="3">
+  <div id="paybtn" style="cursor:pointer;display:inline-block;padding:8px 20px;background:#2f6fed;color:#fff">确认支付</div>
+  <div id="result"></div></div>
+<script>document.getElementById("paybtn").onclick = function () { document.getElementById("result").textContent = "PAID"; };</script>`,
+    );
+  },
+  // Stripe-style: every card box in its own small cross-site iframe.
+  "/checkout-frames": (h) => {
+    const f = (k) => `<iframe id="f-${k}" src="http://js.payframe.localhost:${h.port}/pf?f=${k}" style="width:320px;height:46px"></iframe>`;
+    return page("checkout-frames", `<h3>Pay with card</h3>${f("number")}${f("exp")}${f("cvc")}<button id="paybtn">Pay</button>`);
+  },
+  "/pf": (h) => {
+    const k = new URLSearchParams(h.search).get("f");
+    const box = {
+      number: '<input id="x" name="cardnumber" autocomplete="cc-number" placeholder="Card number">',
+      exp: '<input id="x" name="exp-date" autocomplete="cc-exp" placeholder="MM / YY">',
+      cvc: '<input id="x" name="cvc" autocomplete="cc-csc" placeholder="CVC">',
+    }[k];
+    return `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:4px} input{width:280px;padding:4px}</style></head><body>${box}</body></html>`;
+  },
+
   // ----- passport host (cross-origin iframe) -----
   "/embed-login": () => page("embed", PASSPORT_LOGIN),
 

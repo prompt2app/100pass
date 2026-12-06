@@ -1,5 +1,8 @@
 import { defineConfig } from "wxt";
 
+// This file runs in Node (not in the extension), so read the build environment directly.
+declare const process: { env: Record<string, string | undefined> };
+
 // The fixed public key keeps the extension ID stable in development
 // (ihaebfmobnipfhaioohlaajnlmbloajm), so the desktop app can allow-list it.
 // Store builds get their ID from the store; add that ID to bridge.rs ALLOWED_EXTENSION_IDS.
@@ -7,9 +10,11 @@ const DEV_KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApowjO6HKBpSeIvw1ajK
 
 export default defineConfig({
   manifest: {
-    name: "100Pass",
-    description: "100Pass 密码管理器的浏览器插件：在网页上自动填充和保存密码。需要配合 100Pass 桌面 App 使用。",
-    version: "0.1.9",
+    // Name and description come from public/_locales (zh_CN, en, ja); the browser picks the matching one.
+    default_locale: "en",
+    name: "__MSG_extName__",
+    description: "__MSG_extDescription__",
+    version: "0.1.10",
     permissions: ["nativeMessaging", "storage", "activeTab", "tabs"],
     action: { default_title: "100Pass" },
     // Stores refuse a "key" and assign their own ID: `pnpm zip:store` builds without it.

@@ -6,7 +6,11 @@
 // - offers to save credentials after a login.
 // All UI lives in a closed shadow root so the page can't read or restyle it.
 
+import { t, loadLang, watchLang } from "../utils/i18n";
+
 function run() {
+  void loadLang();
+  watchLang();
   interface Match {
     id: string;
     title: string;
@@ -26,11 +30,11 @@ function run() {
   // After the extension is updated or reloaded, scripts already in open pages are cut off from it
   // ("Extension context invalidated"). Then stay quiet, except when the user clicks one of our buttons:
   // tell them to reload the page instead of doing nothing.
-  const USER_ACTIONS = ["find", "show", "fill", "card-fill", "save-confirm"];
+  const USER_ACTIONS = ["find", "show", "fill", "card-fill", "save-confirm", "cards", "fill-card"];
   let orphaned = false;
   const send = <T = any>(msg: Record<string, unknown>): Promise<T> => {
     const cutOff = () => {
-      if (USER_ACTIONS.includes(String(msg.type))) toast("100Pass 插件已更新，请刷新页面后再试");
+      if (USER_ACTIONS.includes(String(msg.type))) toast(t("content.updated"));
       if (!orphaned) {
         orphaned = true;
         removeCard();
@@ -135,6 +139,7 @@ function run() {
   /** A box for a 2FA (TOTP) code, including password-type boxes that bastion hosts use for 动态口令. */
   function isOtpField(i: HTMLInputElement): boolean {
     if (!["text", "tel", "number", "password", ""].includes(i.type) || i.readOnly || i.disabled) return false;
+    if (isCardField(i)) return false; // 安全码 / CVV on a payment form
     if (i.autocomplete === "one-time-code") return true;
     if (i.autocomplete === "current-password" || i.autocomplete === "new-password" || i.autocomplete === "username") return false;
     const t = hintText(i);
@@ -154,7 +159,7 @@ function run() {
   /** Real password boxes: a password-type 2FA box (动态口令) never gets the password. */
   function passwordFields(root: ParentNode = document): HTMLInputElement[] {
     return [...root.querySelectorAll<HTMLInputElement>("input[type=password]")].filter(
-      (i) => visible(i) && !i.disabled && !i.readOnly && !isOtpField(i),
+      (i) => visible(i) && !i.disabled && !i.readOnly && !isOtpField(i) && !isCardField(i),
     );
   }
 
@@ -169,7 +174,7 @@ function run() {
 
   /** For a text field with no password field yet (two-step logins), treat it as a username field. */
   function looksLikeUsername(i: HTMLInputElement): boolean {
-    return isTextLike(i) && (i.autocomplete === "username" || i.autocomplete === "email" || USER_HINT.test(attrs(i))) && !OTP_HINT.test(attrs(i));
+    return isTextLike(i) && !isCardField(i) && (i.autocomplete === "username" || i.autocomplete === "email" || USER_HINT.test(attrs(i))) && !OTP_HINT.test(attrs(i));
   }
 
   /** Does this frame currently show anything we could fill a login into? */
@@ -180,6 +185,183 @@ function run() {
   /** The 2FA step: a 2FA box is on screen and no password box (the password was entered on the step before). */
   function isOtpStep(): boolean {
     return passwordFields().length === 0 && otpFields().length > 0;
+  }
+
+  // ---------- payment cards ----------
+
+  type CardRole = "number" | "holder" | "given" | "family" | "exp" | "month" | "year" | "cvv";
+  type CardData = { number: string; holder: string; exp_month: string; exp_year: string; cvv: string };
+  type CardBox = HTMLInputElement | HTMLSelectElement;
+  const AUTOCOMPLETE_ROLE: Record<string, CardRole> = {
+    "cc-number": "number",
+    "cc-name": "holder",
+    "cc-given-name": "given",
+    "cc-family-name": "family",
+    "cc-exp": "exp",
+    "cc-exp-month": "month",
+    "cc-exp-year": "year",
+    "cc-csc": "cvv",
+  };
+  const CC_NUMBER = /card.?num|card.?no\b|cardno|ccnum|cc.?number|卡号|カード番号/i;
+  const CC_NUMBER_PLACEHOLDER = /\d{4}[\s-]\d{4}[\s-]\d{4}/;
+  const CC_CVV = /cvv|cvc|csc|cvn|security.?code|card.?code|card.?verif|安全码|校验码|セキュリティ/i;
+  const CC_EXP = /expir|\bexp\b|exp[-_ .]?(date|month|year|mm|yy)|valid.?(thru|until|date)|有效期|有効期限|mm\s*\/\s*yy/i;
+  const CC_MONTH = /month|\bmm\b|月/i;
+  const CC_YEAR = /year|\byy(yy)?\b|年/i;
+  const CC_HOLDER = /holder|name.?on.?card|card.?name|cc.?name|持卡人|户名|名義/i;
+
+  function boxHint(b: CardBox) {
+    const labels = [...(b.labels ?? [])].map((l) => l.textContent ?? "").join(" ");
+    const ph = b instanceof HTMLInputElement ? b.placeholder : "";
+    return `${b.name} ${b.id} ${b.getAttribute("autocomplete") ?? ""} ${ph} ${b.getAttribute("aria-label") ?? ""} ${b.title} ${labels}`;
+  }
+  const cardTyped = (b: Element): b is CardBox =>
+    (b instanceof HTMLSelectElement || (b instanceof HTMLInputElement && ["text", "tel", "number", "password", ""].includes(b.type))) &&
+    !b.disabled &&
+    !(b as HTMLInputElement).readOnly;
+
+  /** A card-number box: said by autocomplete, its name / label, or a "1234 1234 1234 1234" placeholder. */
+  function isCardNumber(b: Element): boolean {
+    if (!(b instanceof HTMLInputElement) || !cardTyped(b)) return false;
+    const ac = (b.getAttribute("autocomplete") ?? "").toLowerCase();
+    if (ac.includes("cc-number")) return true;
+    if (ac.startsWith("cc-")) return false;
+    const h = boxHint(b);
+    return (CC_NUMBER.test(h) || CC_NUMBER_PLACEHOLDER.test(b.placeholder)) && !CC_CVV.test(h);
+  }
+
+  let cardNumsAt = 0;
+  let cardNums: HTMLInputElement[] = [];
+  /** Card-number boxes in this frame. Cached briefly: card roles are asked for every input on DOM changes. */
+  function cardNumberBoxes(): HTMLInputElement[] {
+    if (Date.now() - cardNumsAt > 500) {
+      cardNumsAt = Date.now();
+      cardNums = [...document.querySelectorAll("input")].filter((i) => isCardNumber(i) && visible(i));
+    }
+    return cardNums;
+  }
+
+  /** Same payment form as a card-number box: same <form>, or a shared container a few levels up. */
+  function nearCardNumber(b: CardBox): boolean {
+    const nums = cardNumberBoxes();
+    if (!nums.length) return false;
+    if (b.form && nums.some((n) => n.form === b.form)) return true;
+    let scope: HTMLElement | null = b.parentElement;
+    for (let d = 0; d < 6 && scope; d++, scope = scope.parentElement) if (nums.some((n) => scope!.contains(n))) return true;
+    return false;
+  }
+
+  /**
+   * What a box is in a payment form. autocomplete="cc-*" counts on its own (Stripe-style forms put every
+   * field in its own iframe); names / labels count only next to a card-number box, so "有效期" on an
+   * ordinary page, or a 校验码 box on a login page, is not taken for a card field.
+   */
+  function cardRole(b: EventTarget | null): CardRole | null {
+    if (!(b instanceof Element) || !cardTyped(b)) return null;
+    const ac = (b.getAttribute("autocomplete") ?? "").toLowerCase().split(/\s+/);
+    for (const a of ac) if (AUTOCOMPLETE_ROLE[a]) return AUTOCOMPLETE_ROLE[a];
+    if (isCardNumber(b)) return "number";
+    if (!nearCardNumber(b)) return null;
+    const h = boxHint(b);
+    if (CC_CVV.test(h)) return "cvv";
+    const m = CC_MONTH.test(h);
+    const y = CC_YEAR.test(h);
+    if (CC_EXP.test(h) || ((m || y) && !(b instanceof HTMLInputElement && b.type === "password"))) {
+      if (m && !y) return "month";
+      if (y && !m) return "year";
+      return "exp";
+    }
+    if (CC_HOLDER.test(h)) return "holder";
+    return null;
+  }
+
+  const isCardField = (b: EventTarget | null) => cardRole(b) != null;
+
+  /** On screen, like shown(), but small frames count: Stripe-style forms put each card box in a ~40px iframe. */
+  function cardShown(b: CardBox): boolean {
+    if (!visible(b)) return false;
+    const r = b.getBoundingClientRect();
+    if (r.right + scrollX <= 0 || r.bottom + scrollY <= 0) return false;
+    return typeof b.checkVisibility !== "function" || b.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+  }
+
+  /** Card boxes on screen in this frame (or in one form), by role. */
+  function cardBoxes(scope: ParentNode = document): Map<CardRole, CardBox[]> {
+    const out = new Map<CardRole, CardBox[]>();
+    for (const b of scope.querySelectorAll<CardBox>("input, select")) {
+      const r = cardRole(b);
+      if (!r || !visible(b)) continue;
+      out.set(r, [...(out.get(r) ?? []), b]);
+    }
+    return out;
+  }
+
+  /** Pick the option of a month / year <select> that matches one of the wanted values ("08", "8", "2029", "29"). */
+  function selectValue(sel: HTMLSelectElement, wanted: string[]) {
+    const norm = (s: string) => s.trim().replace(/^0+(?=\d)/, "");
+    const want = wanted.map(norm);
+    const opt =
+      [...sel.options].find((o) => want.includes(norm(o.value))) ??
+      [...sel.options].find((o) => want.includes(norm(o.text))) ??
+      [...sel.options].find((o) => want.some((w) => new RegExp(`^0?${w}(\\D|$)`).test(o.text.trim())));
+    if (!opt) return;
+    sel.value = opt.value;
+    sel.dispatchEvent(new Event("input", { bubbles: true }));
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function fillBox(b: CardBox, value: string) {
+    if (!value) return;
+    if (b instanceof HTMLSelectElement) selectValue(b, [value]);
+    else setValue(b, value);
+  }
+
+  /**
+   * Fill the card into this frame (the form of `near` if given). The number goes in as digits (the page
+   * formats it), split across boxes when the page has one box per four digits. Never submits: paying stays
+   * the user's click. Returns how many boxes were filled.
+   */
+  function fillCard(c: CardData, near?: Element): number {
+    const scope: ParentNode = (near && (near as CardBox).form) || document;
+    const boxes = cardBoxes(scope);
+    let n = 0;
+    const put = (b: CardBox, v: string) => {
+      if (!v) return;
+      fillBox(b, v);
+      n++;
+    };
+    const nums = boxes.get("number") ?? [];
+    if (nums.length > 1 && nums.every((b) => (b as HTMLInputElement).maxLength > 0 && (b as HTMLInputElement).maxLength <= 6)) {
+      let rest = c.number;
+      for (const b of nums) {
+        const len = (b as HTMLInputElement).maxLength;
+        put(b, rest.slice(0, len));
+        rest = rest.slice(len);
+      }
+    } else if (nums[0]) put(nums[0], c.number);
+    const yy = c.exp_year.slice(-2);
+    for (const b of boxes.get("exp") ?? []) {
+      if (!c.exp_month || !c.exp_year) break;
+      const h = boxHint(b);
+      const ml = (b as HTMLInputElement).maxLength;
+      const full = /yyyy|年/i.test(h) || (ml >= 7 && ml <= 9);
+      put(b, ml === 4 ? `${c.exp_month}${yy}` : `${c.exp_month}/${full ? c.exp_year : yy}`);
+    }
+    for (const b of boxes.get("month") ?? []) put(b, c.exp_month);
+    for (const b of boxes.get("year") ?? []) {
+      if (!c.exp_year) break;
+      if (b instanceof HTMLSelectElement) {
+        selectValue(b, [c.exp_year, yy]);
+        n++;
+      } else put(b, b.maxLength === 2 || /\byy\b/i.test(boxHint(b)) ? yy : c.exp_year);
+    }
+    for (const b of boxes.get("cvv") ?? []) put(b, c.cvv);
+    // The name only goes into an empty box: checkout forms often prefill it from the account.
+    const words = c.holder.trim().split(/\s+/);
+    for (const b of boxes.get("holder") ?? []) if (!(b as HTMLInputElement).value) put(b, c.holder);
+    for (const b of boxes.get("given") ?? []) if (!(b as HTMLInputElement).value) put(b, words.length > 1 ? words.slice(0, -1).join(" ") : c.holder);
+    for (const b of boxes.get("family") ?? []) if (!(b as HTMLInputElement).value && words.length > 1) put(b, words.at(-1)!);
+    return n;
   }
 
   // ---------- filling ----------
@@ -216,11 +398,11 @@ function run() {
     const nothingElse = !pickPassword(near) && !(near && looksLikeUsername(near) && !isOtpField(near)) && !firstUsername();
     if (mode === "totp" || (near && isOtpField(near)) || (nothingElse && otpFields().length > 0)) {
       if (!creds.totp) {
-        hint("这个账号没有设置两步验证（验证码）");
+        hint(t("content.hintNoTotp"));
         return null;
       }
       const box = fillOtp(creds.totp, near, anyBox);
-      if (!box) hint("没找到验证码输入框，请先点一下验证码输入框");
+      if (!box) hint(t("content.hintNoCodeField"));
       return box;
     }
     const pw = pickPassword(near);
@@ -336,7 +518,7 @@ function run() {
       if (r.error !== "locked") return closeMenu(); // app not running / not connected: stay quiet in pages
       menu.append(el("div", "head", "100Pass"));
       const b = el("button", "item");
-      b.append(el("div", "t", "100Pass 已锁定"), el("div", "s", "点击打开桌面 App 解锁"));
+      b.append(el("div", "t", t("common.lockedTitle")), el("div", "s", t("content.clickToUnlock")));
       b.addEventListener("click", (e) => {
         if (!e.isTrusted) return;
         send({ type: "show" });
@@ -348,7 +530,7 @@ function run() {
       const otp = isOtpField(field);
       const items = (r.items ?? []).filter((it) => !otp || it.has_totp);
       if (items.length === 0) return closeMenu();
-      menu.append(el("div", "head", otp ? "100Pass · 选择要填入验证码的账号" : "100Pass · 选择要填充的账号"));
+      menu.append(el("div", "head", otp ? t("content.pickOtp") : t("content.pickLogin")));
       const pick = (b: HTMLElement, it: Match, mode: Mode) => {
         b.addEventListener("mousedown", (e) => e.preventDefault()); // keep focus on the field
         b.addEventListener("click", async (e) => {
@@ -361,7 +543,7 @@ function run() {
       };
       for (const it of items.slice(0, 8)) {
         const b = el("button", "item");
-        b.append(el("div", "t", it.title || "（无标题）"), el("div", "s", otp ? `验证码 · ${it.username || ""}` : it.username || ""));
+        b.append(el("div", "t", it.title || t("common.untitled")), el("div", "s", otp ? t("content.codeFor", { user: it.username || "" }) : it.username || ""));
         pick(b, it, otp ? "totp" : "login");
         if (otp || !it.has_totp) {
           menu.append(b);
@@ -369,8 +551,8 @@ function run() {
         }
         // Accounts with 2FA: a 验证码 button, so the code can be chosen on any field.
         const row = el("div", "row2");
-        const code = el("button", "side", "验证码");
-        code.title = "在这个输入框填入两步验证码";
+        const code = el("button", "side", t("content.codeButton"));
+        code.title = t("content.codeButtonTitle");
         pick(code, it, "totp");
         row.append(b, code);
         menu.append(row);
@@ -381,8 +563,51 @@ function run() {
     positionMenu(menu, field);
   }
 
+  /** The in-field menu on a card box: the vault's cards; picking one fills the whole payment form. */
+  async function openCardMenu(field: CardBox) {
+    if (menuFor === field) return;
+    closeMenu();
+    const token = menuToken;
+    menuFor = field as HTMLInputElement;
+    const r = await send<{ ok: boolean; error?: string; items?: CardItem[] }>({ type: "cards" }).catch(() => null);
+    if (token !== menuToken || !r) return;
+    const menu = el("div", "menu");
+    if (!r.ok) {
+      if (r.error !== "locked") return closeMenu();
+      menu.append(el("div", "head", "100Pass"));
+      const b = el("button", "item");
+      b.append(el("div", "t", t("common.lockedTitle")), el("div", "s", t("content.clickToUnlock")));
+      b.addEventListener("click", (e) => {
+        if (!e.isTrusted) return;
+        send({ type: "show" });
+        closeMenu();
+      });
+      menu.append(b);
+    } else {
+      const items = r.items ?? [];
+      if (items.length === 0) return closeMenu();
+      menu.append(el("div", "head", t("content.pickCard")));
+      for (const it of items.slice(0, 8)) {
+        const b = el("button", "item");
+        b.append(el("div", "t", it.title || t("common.untitled")), el("div", "s", it.username || ""));
+        b.addEventListener("mousedown", (e) => e.preventDefault());
+        b.addEventListener("click", async (e) => {
+          if (!e.isTrusted) return;
+          closeMenu();
+          // Through the background: Stripe-style forms keep number, expiry and CVV in separate iframes.
+          const res = await send<{ ok: boolean; error?: string }>({ type: "fill-card", id: it.id }).catch(() => null);
+          if (res && !res.ok && res.error === "no_card_field") hint(t("content.hintNoCardField"));
+        });
+        menu.append(b);
+      }
+    }
+    mountHost();
+    root.append(menu);
+    positionMenu(menu, field as HTMLInputElement);
+  }
+
   function isLoginField(t: EventTarget | null): t is HTMLInputElement {
-    if (!(t instanceof HTMLInputElement) || !visible(t)) return false;
+    if (!(t instanceof HTMLInputElement) || !visible(t) || isCardField(t)) return false;
     if (t.type === "password" || isOtpField(t)) return true;
     if (!isTextLike(t)) return false;
     return passwordFields(t.form ?? document).some((pw) => usernameFor(pw) === t) || looksLikeUsername(t) || isOtpField(t);
@@ -391,7 +616,8 @@ function run() {
   document.addEventListener(
     "focusin",
     (e) => {
-      if (isLoginField(e.target)) openMenu(e.target);
+      if (isCardField(e.target)) openCardMenu(e.target as CardBox);
+      else if (isLoginField(e.target)) openMenu(e.target);
     },
     true,
   );
@@ -399,7 +625,9 @@ function run() {
     "mousedown",
     (e) => {
       if (e.composedPath().includes(host)) return;
-      if (isLoginField(e.target)) {
+      if (isCardField(e.target)) {
+        if (menuFor !== e.target) openCardMenu(e.target as CardBox);
+      } else if (isLoginField(e.target)) {
         if (menuFor !== e.target) openMenu(e.target);
       } else closeMenu();
     },
@@ -419,7 +647,8 @@ function run() {
   );
 
   // A field that already has focus when the script starts (e.g. HTML autofocus) gets the menu too.
-  if (isLoginField(document.activeElement)) openMenu(document.activeElement);
+  if (isCardField(document.activeElement)) openCardMenu(document.activeElement as CardBox);
+  else if (isLoginField(document.activeElement)) openMenu(document.activeElement);
 
   // ---------- login forms: tell the background, which decides whether to offer the card ----------
 
@@ -434,7 +663,19 @@ function run() {
       .map((i) => `${i.type}:${i.name}:${i.id}:${isOtpField(i) ? "otp" : ""}`)
       .join("|");
   }
+  let lastCardSig = "";
+  /** A payment form appeared (or changed): the background offers the vault's cards in the top frame. */
+  function reportCard() {
+    const sig = [...document.querySelectorAll("input")]
+      .filter((i) => cardRole(i) === "number" && cardShown(i))
+      .map((i) => `${i.name}:${i.id}`)
+      .join("|");
+    if (sig === lastCardSig) return;
+    lastCardSig = sig;
+    if (sig) send({ type: "card-seen" }).catch(() => {});
+  }
   function reportLogin() {
+    reportCard();
     const sig = loginSignature();
     if (!sig || sig === lastSig) return; // only when the set of login fields changes
     lastSig = sig;
@@ -646,7 +887,7 @@ function run() {
       if (!box) return;
       await settle();
       if (!box.isConnected) return; // the page submitted by itself once all digits were in
-      if (!(await submitFrom(box, OTP_SUBMIT_RE, OTP_EXACT_RE))) hint("已填好验证码，请手动点击确认");
+      if (!(await submitFrom(box, OTP_SUBMIT_RE, OTP_EXACT_RE))) hint(t("content.hintCodeFilled"));
       return;
     }
     let target: HTMLInputElement | null | undefined = pickPassword(near);
@@ -657,19 +898,19 @@ function run() {
       if (!user || !creds.username) return;
       setValue(user, creds.username);
       const next = findActionButton(user, NEXT_RE);
-      if (!next) return hint("已填好用户名，请手动继续");
+      if (!next) return hint(t("content.hintUsernameFilled"));
       await settle();
       clickEl(next);
       target = await waitForPassword(5000);
-      if (!target) return hint("请输入密码后点登录");
+      if (!target) return hint(t("content.hintEnterPassword"));
       setValue(target, creds.password ?? "");
     }
     await settle();
     const pw = target;
     if (!pw || !pw.value) return; // never submit an empty password
-    if (hasPendingCaptcha(pw)) return hint("已填好，请完成验证后点登录");
+    if (hasPendingCaptcha(pw)) return hint(t("content.hintCaptcha"));
     autoSubmit = { username: usernameFor(pw)?.value ?? creds.username ?? "", password: pw.value, until: Date.now() + 20000 };
-    if (!(await submitFrom(pw))) hint("已填好，请手动点击页面上的登录");
+    if (!(await submitFrom(pw))) hint(t("content.hintClickLogin"));
   }
 
   /** Show a hint where the user looks: the top frame (a login iframe can be too small to show it). */
@@ -695,11 +936,11 @@ function run() {
     // Same place as 1Password's card is top-right; ours stays top-centre (visible next to theirs), and on narrow
     // windows where the two would overlap it drops below theirs.
     if (cardNeedsShift() && innerWidth < 1000) c.classList.add("shift");
-    c.append(el("div", "logo", "百"));
+    c.append(el("div", "logo", t("content.logo")));
     if (locked) {
       const meta = el("div", "meta");
-      meta.append(el("div", "t", "100Pass 已锁定"), el("div", "s", "解锁后即可自动登录"));
-      const unlock = el("button", "link unlock", "解锁");
+      meta.append(el("div", "t", t("common.lockedTitle")), el("div", "s", t("content.unlockToLogin")));
+      const unlock = el("button", "link unlock", t("common.unlock"));
       unlock.addEventListener("click", (e) => {
         if (!e.isTrusted) return;
         send({ type: "show" });
@@ -725,21 +966,21 @@ function run() {
         });
 
       const meta = el("div", "meta");
-      meta.append(el("div", "t", best.title || "（无标题）"), el("div", "s", otp ? `两步验证码 · ${best.username || ""}` : best.username || ""));
-      const only = el("button", "link only", otp ? "填验证码" : "只填充");
-      const login = el("button", "link login", otp ? "验证" : "登录");
-      act(best, false, only, "已填充");
-      act(best, true, login, otp ? "已提交" : "已登录");
+      meta.append(el("div", "t", best.title || t("common.untitled")), el("div", "s", otp ? t("content.otpFor", { user: best.username || "" }) : best.username || ""));
+      const only = el("button", "link only", otp ? t("common.fillCode") : t("common.fillOnly"));
+      const login = el("button", "link login", otp ? t("common.verify") : t("common.login"));
+      act(best, false, only, t("content.filled"));
+      act(best, true, login, otp ? t("content.submitted") : t("content.loggedIn"));
       c.append(meta);
       if (others.length) {
-        const more = el("button", "link", "其他账号 ▾");
+        const more = el("button", "link", t("content.otherAccounts"));
         const wrap = el("div", "rel");
         const list = el("div", "menu others");
         list.hidden = true;
         for (const it of others) {
           const b = el("button", "item");
-          b.append(el("div", "t", it.title || "（无标题）"), el("div", "s", it.username || ""));
-          act(it, true, b, otp ? "已提交" : "已登录");
+          b.append(el("div", "t", it.title || t("common.untitled")), el("div", "s", it.username || ""));
+          act(it, true, b, otp ? t("content.submitted") : t("content.loggedIn"));
           list.append(b);
         }
         more.addEventListener("click", (e) => {
@@ -752,10 +993,78 @@ function run() {
       c.append(only, login);
     }
     const x = el("button", "x", "✕");
-    x.title = "关闭（10 分钟内不再提示此网站）";
+    x.title = t("content.closeTitle");
     x.addEventListener("click", (e) => {
       if (!e.isTrusted) return;
       send({ type: "card-dismiss" });
+      removeCard();
+    });
+    c.append(x);
+    card = c;
+    mountHost();
+    root.append(c);
+  }
+
+  /** The floating card on a payment page: fill only (paying is always the user's own click). */
+  function showPayCard(items: CardItem[], locked: boolean) {
+    if (!isTop) return;
+    removeCard();
+    const c = el("div", "card");
+    if (cardNeedsShift() && innerWidth < 1000) c.classList.add("shift");
+    c.append(el("div", "logo", t("content.logo")));
+    if (locked) {
+      const meta = el("div", "meta");
+      meta.append(el("div", "t", t("common.lockedTitle")), el("div", "s", t("content.clickToUnlock")));
+      const unlock = el("button", "link unlock", t("common.unlock"));
+      unlock.addEventListener("click", (e) => {
+        if (!e.isTrusted) return;
+        send({ type: "show" });
+        removeCard();
+      });
+      c.append(meta, unlock);
+    } else {
+      const best = items[0];
+      if (!best) return;
+      const act = (item: CardItem, btn: HTMLElement) =>
+        btn.addEventListener("click", async (e) => {
+          if (!e.isTrusted) return;
+          const r = await send<{ ok: boolean; error?: string }>({ type: "fill-card", id: item.id }).catch(() => null);
+          if (r?.ok) {
+            btn.textContent = t("content.filled");
+            setTimeout(removeCard, 1200);
+          } else if (r?.error === "no_card_field") hint(t("content.hintNoCardField"));
+        });
+      const meta = el("div", "meta");
+      meta.append(el("div", "t", best.title || t("common.untitled")), el("div", "s", best.username || ""));
+      c.append(meta);
+      const others = items.slice(1);
+      if (others.length) {
+        const more = el("button", "link", t("content.otherCards"));
+        const wrap = el("div", "rel");
+        const list = el("div", "menu others");
+        list.hidden = true;
+        for (const it of others) {
+          const b = el("button", "item");
+          b.append(el("div", "t", it.title || t("common.untitled")), el("div", "s", it.username || ""));
+          act(it, b);
+          list.append(b);
+        }
+        more.addEventListener("click", (e) => {
+          if (!e.isTrusted) return;
+          list.hidden = !list.hidden;
+        });
+        wrap.append(more, list);
+        c.append(wrap);
+      }
+      const fill = el("button", "link login", t("popup.fillCard"));
+      act(best, fill);
+      c.append(fill);
+    }
+    const x = el("button", "x", "✕");
+    x.title = t("content.closeTitle");
+    x.addEventListener("click", (e) => {
+      if (!e.isTrusted) return;
+      send({ type: "card-dismiss", pay: true });
       removeCard();
     });
     c.append(x);
@@ -808,7 +1117,7 @@ function run() {
       const t = e.target;
       if (!e.isTrusted || !(t instanceof HTMLInputElement)) return;
       if (t.type === "password") {
-        if (isOtpField(t)) return;
+        if (isOtpField(t) || isCardField(t)) return;
         typedPw.set(t, t.value);
         typed = { pw: t, username: usernameFor(t)?.value ?? "", password: t.value };
       } else if (typed && typed.pw.isConnected && usernameFor(typed.pw) === t) {
@@ -874,13 +1183,13 @@ function run() {
     if (!p) return;
     const bar = el("div", "bar");
     bar.append(
-      el("div", "t", p.action === "update" ? "更新 100Pass 里的密码？" : "保存到 100Pass？"),
-      el("div", "s", `${p.username || "（无用户名）"} · ${p.site}`),
+      el("div", "t", p.action === "update" ? t("save.updateTitle") : t("save.saveTitle")),
+      el("div", "s", `${p.username || t("save.noUsername")} · ${p.site}`),
     );
-    if (p.locked) bar.append(el("div", "s", "100Pass 已锁定，先暂存，解锁后自动保存"));
+    if (p.locked) bar.append(el("div", "s", t("save.lockedQueued")));
     const row = el("div", "row");
-    const no = el("button", "btn", p.action === "update" ? "不更新" : "不保存");
-    const yes = el("button", "btn p", p.action === "update" ? "更新" : "保存");
+    const no = el("button", "btn", p.action === "update" ? t("save.noUpdate") : t("save.noSave"));
+    const yes = el("button", "btn p", p.action === "update" ? t("save.update") : t("save.save"));
     no.addEventListener("click", () => {
       send({ type: "save-dismiss" });
       bar.remove();
@@ -888,7 +1197,7 @@ function run() {
     yes.addEventListener("click", async (e) => {
       if (!e.isTrusted) return;
       const r = await send<{ ok: boolean; action?: string; error?: string }>({ type: "save-confirm" });
-      bar.replaceChildren(el("div", "t", r?.ok ? (r.action === "queued" ? "已暂存，解锁 100Pass 后自动保存" : "已保存到 100Pass") : r?.error === "locked" ? "100Pass 已锁定，请先解锁再保存" : "保存失败"));
+      bar.replaceChildren(el("div", "t", r?.ok ? (r.action === "queued" ? t("save.queued") : t("save.saved")) : r?.error === "locked" ? t("save.lockedRetry") : t("save.failed")));
       setTimeout(() => bar.remove(), 2000);
     });
     row.append(no, yes);
@@ -908,6 +1217,19 @@ function run() {
       case "show-card":
         showCard(msg.items ?? [], !!msg.locked, !!msg.otp);
         break;
+      case "show-pay-card":
+        showPayCard(msg.items ?? [], !!msg.locked);
+        break;
+      case "card-probe":
+        // Every frame with card boxes on screen answers (Stripe-style forms: one iframe per field).
+        if ([...cardBoxes().values()].flat().some(cardShown)) send({ type: "card-here", id: msg.id, probe: msg.probe }).catch(() => {});
+        break;
+      case "do-card-fill": {
+        const focused = isCardField(document.activeElement) ? (document.activeElement as CardBox) : undefined;
+        const n = fillCard(msg.card, focused);
+        if (n > 0) hint(t("content.hintCardFilled"));
+        break;
+      }
       case "fill-probe":
         // Broadcast to every frame of the tab: only frames with a login form answer, and the background
         // asks the desktop app for this frame's URL, so creds go only where the site matches.

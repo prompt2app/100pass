@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::crypto::{self, KdfParams, SecretKey, fill_random};
 use crate::error::{Error, Result};
+use crate::i18n::tr;
 use crate::model::{Item, ItemData};
 
 pub use plan::{ConflictMode, ImportOp, ImportOptions, Plan};
@@ -45,7 +46,7 @@ impl Source {
             Source::OnePassword => "1Password",
             Source::Chrome => "Google / Chrome / Brave",
             Source::Edge => "Microsoft Edge",
-            Source::Apple => "Apple 密码 / Safari",
+            Source::Apple => tr("Apple 密码 / Safari", "Apple Passwords / Safari", "Apple パスワード / Safari"),
             Source::Firefox => "Firefox",
             Source::Bitwarden => "Bitwarden",
             Source::LastPass => "LastPass",
@@ -56,7 +57,7 @@ impl Source {
             Source::Enpass => "Enpass",
             Source::Keeper => "Keeper",
             Source::RoboForm => "RoboForm",
-            Source::Other => "其他 CSV / JSON",
+            Source::Other => tr("其他 CSV / JSON", "Other CSV / JSON", "その他の CSV / JSON"),
         }
     }
 }
@@ -82,9 +83,11 @@ pub fn parse_file(bytes: &[u8], hint: Option<Source>) -> Result<ParsedImport> {
         return onepux::parse(bytes);
     }
     if bytes.starts_with(&KDBX_SIGNATURE) {
-        return Err(Error::Import(
-            "这是加密的 KeePass 数据库（.kdbx）。请在 KeePass 里改用「导出」→ XML 或 CSV（不加密）后再导入".into(),
-        ));
+        return Err(Error::Import(tr(
+            "这是加密的 KeePass 数据库（.kdbx）。请在 KeePass 里改用「导出」→ XML 或 CSV（不加密）后再导入",
+            "This is an encrypted KeePass database (.kdbx). In KeePass, export it as XML or CSV without encryption, then import that file",
+            "暗号化された KeePass データベース（.kdbx）です。KeePass で「エクスポート」→ XML または CSV（暗号化なし）を選んでから、インポートしてください",
+        ).into()));
     }
     parse_text(&text::decode(bytes)?, hint)
 }
@@ -93,14 +96,18 @@ pub fn parse_file(bytes: &[u8], hint: Option<Source>) -> Result<ParsedImport> {
 pub fn parse_text(text: &str, hint: Option<Source>) -> Result<ParsedImport> {
     let t = text.trim_start_matches('\u{feff}').trim_start();
     if t.starts_with("-----BEGIN PGP") {
-        return Err(Error::Import(
-            "这是加密的导出文件（PGP），暂不支持。请在 Proton Pass 里改用未加密的 JSON 或 CSV 重新导出".into(),
-        ));
+        return Err(Error::Import(tr(
+            "这是加密的导出文件（PGP），暂不支持。请在 Proton Pass 里改用未加密的 JSON 或 CSV 重新导出",
+            "This is an encrypted export file (PGP), which is not supported yet. In Proton Pass, export again as unencrypted JSON or CSV",
+            "暗号化されたエクスポートファイル（PGP）です。現在は未対応です。Proton Pass で暗号化されていない JSON または CSV として再エクスポートしてください",
+        ).into()));
     }
     if t.starts_with("***5642bee8-a5ff-11dc-8314-0800200c9a66***") {
-        return Err(Error::Import(
-            "这是 1Password 的 1PIF 旧格式，暂不支持。请在 1Password 里导出为 1PUX 或 CSV".into(),
-        ));
+        return Err(Error::Import(tr(
+            "这是 1Password 的 1PIF 旧格式，暂不支持。请在 1Password 里导出为 1PUX 或 CSV",
+            "This is the old 1Password 1PIF format, which is not supported. In 1Password, export as 1PUX or CSV",
+            "1Password の旧形式 1PIF は未対応です。1Password で 1PUX または CSV としてエクスポートしてください",
+        ).into()));
     }
     if t.starts_with('{') {
         return json_formats::parse(t);
@@ -148,7 +155,9 @@ pub fn export_backup(items: &[&Item], password: &str, kdf: KdfParams) -> Result<
 pub fn import_backup(text: &str, password: &str) -> Result<Vec<Item>> {
     let b: Backup = serde_json::from_str(text)?;
     if b.format != BACKUP_FORMAT {
-        return Err(Error::Import("not a 100pass backup".into()));
+        return Err(Error::Import(
+            tr("not a 100pass backup", "Not a 100Pass backup file", "100Pass のバックアップファイルではありません").into(),
+        ));
     }
     let b64 = data_encoding::BASE64;
     let salt = b64

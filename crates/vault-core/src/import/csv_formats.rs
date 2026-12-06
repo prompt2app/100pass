@@ -8,6 +8,7 @@ use csv::StringRecord;
 
 use super::{ParsedImport, Source};
 use crate::error::{Error, Result};
+use crate::i18n::{tr, trf};
 use crate::model::{Field, ItemData, ItemKind};
 use crate::url::host_of;
 
@@ -263,10 +264,10 @@ fn row_item(m: &Map, rec: &StringRecord, source: Source) -> Option<ItemData> {
         .map(|i| split_tags(rec.get(i).unwrap_or("")))
         .unwrap_or_default();
     if is_true(cell(rec, m.archived)) {
-        tags.push("已归档".into());
+        tags.push(tr("已归档", "Archived", "アーカイブ済み").into());
     }
     if is_true(cell(rec, m.trashed)) {
-        tags.push("回收站".into());
+        tags.push(tr("回收站", "Trash", "ゴミ箱").into());
     }
     let mut fields = vec![];
     for &i in &m.field_cols {
@@ -274,7 +275,7 @@ fn row_item(m: &Map, rec: &StringRecord, source: Source) -> Option<ItemData> {
         if !v.is_empty() {
             let name = m.raw[i].trim();
             let name = if name.is_empty() {
-                format!("字段{}", i + 1)
+                trf("字段{n}", "Field {n}", "フィールド{n}", &[("n", &(i + 1).to_string())])
             } else {
                 name.to_string()
             };
@@ -319,7 +320,7 @@ fn row_item(m: &Map, rec: &StringRecord, source: Source) -> Option<ItemData> {
     let title = if title.is_empty() {
         urls.first()
             .and_then(|u| host_of(u))
-            .unwrap_or_else(|| "未命名".into())
+            .unwrap_or_else(|| tr("未命名", "Untitled", "無題").into())
     } else {
         title
     };
@@ -380,7 +381,7 @@ fn keeper_row(rec: &StringRecord) -> Option<ItemData> {
     let title = if title.is_empty() {
         urls.first()
             .and_then(|u| host_of(u))
-            .unwrap_or_else(|| "未命名".into())
+            .unwrap_or_else(|| tr("未命名", "Untitled", "無題").into())
     } else {
         title.into()
     };
@@ -410,47 +411,58 @@ pub fn parse(text: &str, hint: Option<Source>) -> Result<ParsedImport> {
             Err(e) => {
                 out.failed_rows += 1;
                 let line = e.position().map_or(0, |p| p.line());
-                out.warnings
-                    .push(format!("第 {line} 行：CSV 格式错误，已跳过"));
+                out.warnings.push(trf(
+                    "第 {line} 行：CSV 格式错误，已跳过",
+                    "Line {line}: CSV format error, skipped",
+                    "{line} 行目：CSV の形式エラーのため、スキップしました",
+                    &[("line", &line.to_string())],
+                ));
             }
         }
     }
     let Some(first) = rows.first() else {
-        out.warnings.push("文件里没有条目".into());
+        out.warnings.push(tr("文件里没有条目", "The file has no items", "ファイルに項目がありません").into());
         return Ok(out);
     };
     let headers: Vec<String> = first.iter().map(norm).collect();
 
     if hint == Some(Source::Keeper) && !is_header(&headers) {
         out.source = Some(Source::Keeper);
-        out.warnings.push(
-            "Keeper 导出没有表头，已按「标题、登录名、密码、网址、备注」的列顺序解析，请在预览里抽查".into(),
-        );
+        out.warnings.push(tr(
+            "Keeper 导出没有表头，已按「标题、登录名、密码、网址、备注」的列顺序解析，请在预览里抽查",
+            "The Keeper export has no header row, so the columns were read in this order: title, login, password, URL, notes. Check a few rows in the preview",
+            "Keeper のエクスポートにはヘッダー行がないため、「タイトル、ログイン、パスワード、URL、メモ」の順で読み取りました。プレビューで数件確認してください",
+        ).into());
         out.items = rows.iter().filter_map(keeper_row).collect();
         return Ok(out);
     }
     if !is_header(&headers) {
-        return Err(Error::Import(
-            "没有识别出 CSV 的列名（找不到标题、用户名、密码或网址列）。请确认导出的是密码 CSV；Keeper 导出请在来源里选 Keeper".into(),
-        ));
+        return Err(Error::Import(tr(
+            "没有识别出 CSV 的列名（找不到标题、用户名、密码或网址列）。请确认导出的是密码 CSV；Keeper 导出请在来源里选 Keeper",
+            "Could not find the CSV column names (no title, username, password or URL column). Make sure the file is a password CSV export; for a Keeper export, choose Keeper as the source",
+            "CSV の列名を認識できません（タイトル、ユーザー名、パスワード、URL の列が見つかりません）。パスワードの CSV エクスポートか確認してください。Keeper の場合は、ソースで Keeper を選んでください",
+        ).into()));
     }
 
     let detected = detect(&headers);
     let source = match (detected, hint) {
         (Some(Source::Chrome), Some(Source::Edge)) => Source::Edge,
         (Some(d), Some(h)) if d != h && h != Source::Other => {
-            out.warnings.push(format!(
-                "文件内容看起来是 {} 格式，已按它解析（你选的是 {}）",
-                d.label(),
-                h.label()
+            out.warnings.push(trf(
+                "文件内容看起来是 {d} 格式，已按它解析（你选的是 {h}）",
+                "The file looks like {d} format, so it was parsed as that (you chose {h})",
+                "ファイルの内容は {d} 形式のようなので、その形式で読み込みました（選択は {h}）",
+                &[("d", d.label()), ("h", h.label())],
             ));
             d
         }
         (Some(d), _) => d,
         (None, Some(h)) if h != Source::Other => {
-            out.warnings.push(format!(
-                "没有认出 {} 的特征列，已按通用列名解析，请在预览里核对",
-                h.label()
+            out.warnings.push(trf(
+                "没有认出 {h} 的特征列，已按通用列名解析，请在预览里核对",
+                "Could not recognise the {h} columns, so generic column names were used. Check the preview",
+                "{h} の特徴的な列を認識できなかったため、一般的な列名で読み込みました。プレビューで確認してください",
+                &[("h", h.label())],
             ));
             Source::Other
         }

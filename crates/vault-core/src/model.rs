@@ -93,8 +93,8 @@ impl Item {
     }
 }
 
-const NUMBER_NAMES: &[&str] = &["number", "卡号", "号码", "card number", "cardnumber", "ccnum", "银行卡号", "信用卡号"];
-const BRAND_NAMES: &[&str] = &["brand", "type", "类型", "卡组织", "卡类型", "card type"];
+const NUMBER_NAMES: &[&str] = &["number", "卡号", "号码", "card number", "cardnumber", "ccnum", "银行卡号", "信用卡号", "カード番号"];
+const BRAND_NAMES: &[&str] = &["brand", "type", "类型", "卡组织", "卡类型", "card type", "ブランド", "カード種別"];
 
 /// The card number of a card item: a field named like a card number (ours, or labels
 /// from 1Password and other imports), else any field that is 12–19 digits.
@@ -111,6 +111,75 @@ pub fn card_number(d: &ItemData) -> Option<&str> {
         })
     };
     named.or_else(digits_only).map(|f| f.value.as_str())
+}
+
+const HOLDER_NAMES: &[&str] = &["cardholder", "cardholder name", "cardholdername", "holder", "name on card", "持卡人", "持卡人姓名", "户名", "カード名義人", "名義人"];
+const EXPIRY_NAMES: &[&str] = &["expiry", "expiry date", "expiration", "expiration date", "exp", "expires", "有效期", "有效期至", "有効期限"];
+const EXP_MONTH_NAMES: &[&str] = &["exp_month", "expmonth", "expiry month", "有效期月", "有効期限（月）"];
+const EXP_YEAR_NAMES: &[&str] = &["exp_year", "expyear", "expiry year", "有效期年", "有効期限（年）"];
+const CVV_NAMES: &[&str] = &["cvv", "cvc", "csc", "cvv2", "cvn", "security code", "verification number", "verificationnumber", "安全码", "校验码", "セキュリティコード"];
+
+/// What the browser extension fills into a payment form. Expiry is split into a two-digit month and a
+/// four-digit year so the page can get any format (MM/YY, MM/YYYY, separate selects).
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct CardFill {
+    pub number: String,
+    pub holder: String,
+    pub exp_month: String,
+    pub exp_year: String,
+    pub cvv: String,
+}
+
+fn field_named<'a>(d: &'a ItemData, names: &[&str]) -> Option<&'a str> {
+    d.fields
+        .iter()
+        .find(|f| names.contains(&f.name.trim().to_lowercase().as_str()) && !f.value.trim().is_empty())
+        .map(|f| f.value.trim())
+}
+
+/// "12/30", "12/2030", "2030-12", "203012", "1230", "12 30" → ("12", "2030").
+pub fn parse_expiry(s: &str) -> Option<(String, String)> {
+    let parts: Vec<&str> = s.split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty()).collect();
+    let (m, y) = match parts.as_slice() {
+        [a, b] if a.len() == 4 => (*b, *a),
+        [a, b] => (*a, *b),
+        [one] => match one.len() {
+            6 if one.starts_with("20") => (&one[4..], &one[..4]),
+            6 => (&one[..2], &one[2..]),
+            4 => (&one[..2], &one[2..]),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let month: u32 = m.parse().ok()?;
+    if !(1..=12).contains(&month) {
+        return None;
+    }
+    let year = match y.len() {
+        2 => format!("20{y}"),
+        4 => y.to_string(),
+        _ => return None,
+    };
+    Some((format!("{month:02}"), year))
+}
+
+/// The values to fill for a card item (any of them may be empty).
+pub fn card_fill(d: &ItemData) -> CardFill {
+    let number: String = card_number(d).unwrap_or("").chars().filter(|c| c.is_ascii_digit()).collect();
+    let (mut exp_month, mut exp_year) = field_named(d, EXPIRY_NAMES).and_then(parse_expiry).unwrap_or_default();
+    if let Some(m) = field_named(d, EXP_MONTH_NAMES).and_then(|m| m.parse::<u32>().ok()).filter(|m| (1..=12).contains(m)) {
+        exp_month = format!("{m:02}");
+    }
+    if let Some(y) = field_named(d, EXP_YEAR_NAMES).filter(|y| y.chars().all(|c| c.is_ascii_digit())) {
+        exp_year = if y.len() == 2 { format!("20{y}") } else { y.to_string() };
+    }
+    CardFill {
+        number,
+        holder: field_named(d, HOLDER_NAMES).unwrap_or("").to_string(),
+        exp_month,
+        exp_year,
+        cvv: field_named(d, CVV_NAMES).unwrap_or("").to_string(),
+    }
 }
 
 /// Card network: from a "type" field if it names one (1Password stores e.g. `unionpay`),
@@ -199,5 +268,30 @@ mod card_tests {
         assert_eq!(card_number(&d), Some("4514 1234 5678 0757"));
         assert_eq!(card_brand_of(&d), Some("visa"));
         assert_eq!(card_number(&ItemData::default()), None);
+    }
+    #[test]
+    fn card_fill_values() {
+        for (s, m, y) in [("12/30", "12", "2030"), ("1/2031", "01", "2031"), ("2030-12", "12", "2030"), ("203012", "12", "2030"), ("1230", "12", "2030"), ("12 / 30", "12", "2030"), ("122030", "12", "2030")] {
+            assert_eq!(parse_expiry(s), Some((m.to_string(), y.to_string())), "{s}");
+        }
+        assert_eq!(parse_expiry("13/30"), None);
+        assert_eq!(parse_expiry(""), None);
+        let f = |name: &str, value: &str| Field { name: name.into(), value: value.into(), secret: false };
+        let d = ItemData {
+            kind: ItemKind::Card,
+            fields: vec![f("cardholder", "SCOTT LEE"), f("number", "4514 1234 5678 0757"), f("expiry", "08/29"), f("cvv", "123")],
+            ..Default::default()
+        };
+        assert_eq!(
+            card_fill(&d),
+            CardFill { number: "4514123456780757".into(), holder: "SCOTT LEE".into(), exp_month: "08".into(), exp_year: "2029".into(), cvv: "123".into() }
+        );
+        // Imported: 1Password Chinese labels, YYYYMM expiry; Bitwarden-style separate month / year.
+        let d = ItemData { kind: ItemKind::Card, fields: vec![f("持卡人姓名", "张三"), f("号码", "6228480012346511"), f("有效期", "202806")], ..Default::default() };
+        let c = card_fill(&d);
+        assert_eq!((c.holder.as_str(), c.exp_month.as_str(), c.exp_year.as_str()), ("张三", "06", "2028"));
+        let d = ItemData { kind: ItemKind::Card, fields: vec![f("number", "4111111111111111"), f("exp_month", "3"), f("exp_year", "31"), f("verification number", "999")], ..Default::default() };
+        let c = card_fill(&d);
+        assert_eq!((c.exp_month.as_str(), c.exp_year.as_str(), c.cvv.as_str()), ("03", "2031", "999"));
     }
 }

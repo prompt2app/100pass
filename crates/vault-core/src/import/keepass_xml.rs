@@ -8,6 +8,7 @@ use quick_xml::events::{BytesStart, Event};
 
 use super::{ParsedImport, Source};
 use crate::error::{Error, Result};
+use crate::i18n::{tr, trf};
 use crate::model::{Field, ItemData, ItemKind};
 
 #[derive(Default)]
@@ -36,7 +37,12 @@ impl Node {
 }
 
 fn xml_err(e: impl std::fmt::Display) -> Error {
-    Error::Import(format!("XML 格式错误：{e}"))
+    Error::Import(trf(
+        "XML 格式错误：{e}",
+        "XML format error: {e}",
+        "XML の形式エラー：{e}",
+        &[("e", &e.to_string())],
+    ))
 }
 
 fn node_from(e: &BytesStart) -> Result<Node> {
@@ -96,7 +102,12 @@ fn build(text: &str) -> Result<Node> {
                         "quot" => '"',
                         "apos" => '\'',
                         other => {
-                            return Err(Error::Import(format!("XML 里有不认识的实体 &{other};")));
+                            return Err(Error::Import(trf(
+                                "XML 里有不认识的实体 &{other};",
+                                "The XML contains an unknown entity &{other};",
+                                "XML に未知のエンティティ &{other}; があります",
+                                &[("other", other)],
+                            )));
                         }
                     },
                 };
@@ -120,18 +131,28 @@ fn build(text: &str) -> Result<Node> {
             top.children.push(n);
         }
     }
-    stack.pop().ok_or_else(|| Error::Import("XML 为空".into()))
+    stack.pop().ok_or_else(|| Error::Import(tr("XML 为空", "The XML is empty", "XML が空です").into()))
 }
 
 pub fn parse(text: &str) -> Result<ParsedImport> {
     let doc = build(text)?;
     let kp = doc.child("KeePassFile").ok_or_else(|| {
-        Error::Import("这个 XML 不是 KeePass 的导出文件（缺少 KeePassFile）".into())
+        Error::Import(tr(
+            "这个 XML 不是 KeePass 的导出文件（缺少 KeePassFile）",
+            "This XML is not a KeePass export (KeePassFile is missing)",
+            "この XML は KeePass のエクスポートファイルではありません（KeePassFile がありません）",
+        ).into())
     })?;
     let top = kp
         .child("Root")
         .and_then(|r| r.child("Group"))
-        .ok_or_else(|| Error::Import("KeePass XML 里没有根分组".into()))?;
+        .ok_or_else(|| {
+            Error::Import(tr(
+                "KeePass XML 里没有根分组",
+                "The KeePass XML has no root group",
+                "KeePass XML にルートグループがありません",
+            ).into())
+        })?;
     let mut out = ParsedImport {
         source: Some(Source::KeePass),
         ..Default::default()
@@ -145,7 +166,7 @@ fn walk(group: &Node, path: &mut Vec<String>, trashed: bool, top: bool, out: &mu
     let mut pushed = false;
     if !top {
         let name = group.child_text("Name");
-        if name == "Recycle Bin" || name == "回收站" {
+        if name == "Recycle Bin" || name == "回收站" || name == "ごみ箱" {
             trashed_here = true;
         } else if !name.is_empty() {
             path.push(name);
@@ -210,13 +231,15 @@ fn entry(e: &Node, path: &[String], trashed: bool, out: &mut ParsedImport) {
         );
     }
     if trashed {
-        d.tags.push("回收站".into());
+        d.tags.push(tr("回收站", "Trash", "ゴミ箱").into());
     }
     let attachments = e.children.iter().filter(|c| c.name == "Binary").count();
     if attachments > 0 {
-        out.warnings.push(format!(
-            "「{}」有 {} 个附件，附件文件未导入",
-            d.title, attachments
+        out.warnings.push(trf(
+            "「{name}」有 {n} 个附件，附件文件未导入",
+            "“{name}” has {n} attachment(s); the attachment files were not imported",
+            "「{name}」には {n} 件の添付ファイルがありますが、添付ファイルは読み込まれていません",
+            &[("name", &d.title), ("n", &attachments.to_string())],
         ));
     }
     d.kind = if d.password.is_empty()
@@ -241,7 +264,7 @@ fn entry(e: &Node, path: &[String], trashed: bool, out: &mut ParsedImport) {
             .urls
             .first()
             .and_then(|u| crate::url::host_of(u))
-            .unwrap_or_else(|| "未命名".into());
+            .unwrap_or_else(|| tr("未命名", "Untitled", "無題").into());
     }
     out.items.push(d);
 }

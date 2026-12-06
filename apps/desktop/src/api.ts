@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { t } from "./i18n";
 
 export type ItemKind = "login" | "note" | "card" | "identity";
 
@@ -138,6 +139,8 @@ export interface Settings {
   show_dock_icon: boolean;
   show_tray_icon: boolean;
   check_updates: boolean;
+  /** "auto" (follow the system) | "zh" | "en" | "ja" */
+  language: string;
 }
 
 export const api = {
@@ -146,6 +149,8 @@ export const api = {
   unlock: (password: string, accountKey?: string) => invoke<number>("unlock", { password, accountKey: accountKey || null }),
   lock: () => invoke<void>("lock"),
   getSettings: () => invoke<Settings>("get_settings"),
+  /** Language in use, with "auto" resolved: "zh" | "en" | "ja". */
+  uiLanguage: () => invoke<string>("ui_language"),
   setSettings: (value: Settings) => invoke<void>("set_settings", { value }),
   /** Website icon for a login URL as a data: URL, or null. */
   siteIcon: (url: string) => invoke<string | null>("site_icon", { url }),
@@ -212,28 +217,19 @@ export const emptyItem = (kind: ItemKind = "login"): ItemData => ({
   favorite: false,
 });
 
-export const kindLabel: Record<ItemKind, string> = {
-  login: "登录",
-  note: "安全笔记",
-  card: "银行卡",
-  identity: "身份信息",
-};
+// Looked up as `kindLabel[kind]` / `fieldLabel[name]`, so each read calls t() and follows the current language.
+export const kindLabel: Record<ItemKind, string> = new Proxy({} as Record<ItemKind, string>, {
+  get: (_, kind) => t(`common.kind.${String(kind)}`),
+});
 
-export const fieldLabel: Record<string, string> = {
-  cardholder: "持卡人",
-  number: "卡号",
-  expiry: "有效期",
-  cvv: "安全码",
-  pin: "取款密码",
-  exp_month: "到期月",
-  exp_year: "到期年",
-  brand: "卡组织",
-  full_name: "姓名",
-  id_number: "身份证号",
-  phone: "手机号",
-  email: "邮箱",
-  address: "地址",
-};
+// Unknown field names return undefined, so callers can fall back to the raw name.
+export const fieldLabel: Record<string, string> = new Proxy({} as Record<string, string>, {
+  get: (_, name) => {
+    const key = `common.field.${String(name)}`;
+    const text = t(key);
+    return text === key ? undefined as unknown as string : text;
+  },
+});
 
 export type Latest = { version: string; extension: string; notes: string[]; url: string };
 export type UpdateState = { current: string; latest: Latest | null; available: boolean };

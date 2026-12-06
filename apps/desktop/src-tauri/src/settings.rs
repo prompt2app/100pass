@@ -9,6 +9,16 @@ use serde::{Deserialize, Serialize};
 pub const AUTO_LOCK_CHOICES: &[u64] = &[1, 5, 10, 15, 30, 60, 120, 240, 480, 1440, 0];
 pub const DEFAULT_AUTO_LOCK_MINUTES: u64 = 60;
 const FILE_NAME: &str = "settings.json";
+pub const LANGUAGE_CHOICES: &[&str] = &["auto", "zh", "en", "ja"];
+
+/// The language to show: the chosen one, or the system language for "auto".
+pub fn resolve_language(choice: &str) -> vault_core::i18n::Lang {
+    use vault_core::i18n::Lang;
+    match choice {
+        "zh" | "en" | "ja" => Lang::from_tag(choice),
+        _ => sys_locale::get_locale().map(|l| Lang::from_tag(&l)).unwrap_or(Lang::En),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -26,6 +36,8 @@ pub struct Settings {
     pub show_tray_icon: bool,
     /// Look for a new version twice a day (one GET of a public file on the official site).
     pub check_updates: bool,
+    /// Interface language: "auto" (follow the system), "zh", "en" or "ja".
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -38,6 +50,7 @@ impl Default for Settings {
             show_dock_icon: true,
             show_tray_icon: true,
             check_updates: true,
+            language: "auto".into(),
         }
     }
 }
@@ -47,6 +60,9 @@ impl Settings {
     pub fn sanitized(mut self) -> Self {
         if !AUTO_LOCK_CHOICES.contains(&self.auto_lock_minutes) {
             self.auto_lock_minutes = DEFAULT_AUTO_LOCK_MINUTES;
+        }
+        if !LANGUAGE_CHOICES.contains(&self.language.as_str()) {
+            self.language = "auto".into();
         }
         self
     }
@@ -99,6 +115,7 @@ mod tests {
             show_dock_icon: false,
             show_tray_icon: false,
             check_updates: false,
+            language: "ja".into(),
         };
         chosen.save(&path).unwrap();
         // Simulate a restart: a fresh load from disk.

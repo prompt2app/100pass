@@ -629,7 +629,123 @@ async function bastionPopup(env) {
   await page.close();
 }
 
-const ALL = { bastionCard, bastionMenu, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveDivButton, saveOnLeave, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
+// ---------------- payment cards ----------------
+const SHOP = `http://shop.paytest.localhost:${FIXTURE_PORT}`;
+const cardFills = (env) => readLog(env.logFile).filter((l) => l.cmd === "fill_card" && l.ok);
+
+// 30. English checkout (autocomplete="cc-*"): menu on the card box lists cards, picking one fills all four
+// boxes (expiry as MM/YY, CVC in a password box); no login menu, no save-password prompt, never submits.
+async function cardMenu(env) {
+  const page = await env.context.newPage();
+  await page.goto(`${SHOP}/checkout`);
+  await page.click("#cn");
+  const top = page.mainFrame();
+  check("card-menu: menu opens on the card number box", await waitMenu(top));
+  const heads = await uiTexts(top, ".menu .head");
+  check("card-menu: menu lists cards", heads.some((t) => t.includes("银行卡")), JSON.stringify(heads));
+  const items = await uiTexts(top, ".menu .item .t");
+  check("card-menu: both cards listed", items.length === 2 && items[0] === "招行 Visa", JSON.stringify(items));
+  await clickMenuItem(top);
+  check("card-menu: number filled", !!(await waitFor(async () => (await valueOf(top, "#cn")) === "4111111111111111", 4000)), `got ${await valueOf(top, "#cn")}`);
+  check("card-menu: holder filled", (await valueOf(top, "#ch")) === "SCOTT LEE");
+  check("card-menu: expiry MM/YY", (await valueOf(top, "#ce")) === "08/29", `got ${await valueOf(top, "#ce")}`);
+  check("card-menu: CVC filled", (await valueOf(top, "#cv")) === "123");
+  check("card-menu: email untouched", (await valueOf(top, "#em")) === "");
+  check("card-menu: not submitted", page.url().endsWith("/checkout"));
+  // The CVC is a password box: focusing it opens the card menu, not the login menu.
+  await page.click("#em");
+  await page.click("#cv");
+  await waitMenu(top);
+  const heads2 = await uiTexts(top, ".menu .head");
+  check("card-menu: CVC box gets the card menu", heads2.some((t) => t.includes("银行卡")), JSON.stringify(heads2));
+  check("card-menu: no login lookups on a pay page", !readLog(env.logFile).some((l) => l.cmd === "fill"));
+  await page.close();
+}
+
+// 31. Floating card on a pay page: 填充 fills, and typing a CVC by hand never offers to save a password.
+async function cardFloating(env) {
+  const page = await env.context.newPage();
+  await page.goto(`${SHOP}/checkout`);
+  await page.bringToFront();
+  const top = page.mainFrame();
+  const shown = await waitFor(async () => (await uiTexts(top, ".card .t")).length > 0, 6000);
+  check("card-float: card shown on a pay page", !!shown);
+  check("card-float: shows the first card", (await uiTexts(top, ".card .t")).includes("招行 Visa"));
+  const others = await uiTexts(top, ".card .link");
+  check("card-float: other cards offered", others.some((t) => t.includes("其他卡")), JSON.stringify(others));
+  await uiClick(top, ".card .login", 0);
+  check("card-float: 填充 fills the number", !!(await waitFor(async () => (await valueOf(top, "#cn")) === "4111111111111111", 4000)));
+  check("card-float: CVC filled", (await valueOf(top, "#cv")) === "123");
+  await page.close();
+
+  const p2 = await env.context.newPage();
+  await p2.goto(`${SHOP}/checkout`);
+  await p2.fill("#cn", "4000056655665556");
+  await p2.fill("#cv", "999");
+  await p2.click("#paybtn");
+  await new Promise((r) => setTimeout(r, 2000));
+  check("card-float: typed CVC not offered as a password", !readLog(env.logFile).some((l) => l.cmd === "check_save"));
+  await p2.close();
+}
+
+// 32. Chinese bind-card page: labels only, month / year selects.
+async function cardCn(env) {
+  const page = await env.context.newPage();
+  await page.goto(`${SHOP}/checkout-cn`);
+  await page.click("#k");
+  const top = page.mainFrame();
+  check("card-cn: menu opens on 银行卡号", await waitMenu(top));
+  await uiClick(top, ".menu .item", 1);
+  check("card-cn: number filled", !!(await waitFor(async () => (await valueOf(top, "#k")) === "6222020000000004", 4000)), `got ${await valueOf(top, "#k")}`);
+  check("card-cn: 持卡人 filled", (await valueOf(top, "#hn")) === "张三");
+  check("card-cn: month select", (await valueOf(top, "#m")) === "12", `got ${await valueOf(top, "#m")}`);
+  check("card-cn: year select", (await valueOf(top, "#y")) === "2031", `got ${await valueOf(top, "#y")}`);
+  check("card-cn: 安全码 filled", (await valueOf(top, "#sc")) === "456");
+  check("card-cn: not paid", (await page.evaluate(() => document.querySelector("#result").textContent)) === "");
+  await page.close();
+}
+
+// 33. Stripe-style: number / expiry / CVC each in a small cross-site iframe; the popup lists cards first and fills all three.
+async function cardFramesPopup(env) {
+  const page = await env.context.newPage();
+  await page.goto(`${SHOP}/checkout-frames`);
+  await page.bringToFront();
+  const fr = async (k) => waitFor(async () => page.frames().find((f) => f.url().includes(`f=${k}`)), 5000);
+  const [fn, fe, fc] = [await fr("number"), await fr("exp"), await fr("cvc")];
+  await fn.waitForSelector("#x");
+  await new Promise((r) => setTimeout(r, 1500)); // let the frames report the card form
+  const [sw] = env.context.serviceWorkers();
+  await sw.evaluate(() => chrome.action.openPopup());
+  const bcdp = await rawcdp.connect(env.userData);
+  await waitFor(async () => (await rawcdp.evalIn(bcdp, "popup.html", "document.querySelectorAll('.row').length >= 2")) === true, 5000);
+  const group = await rawcdp.evalIn(bcdp, "popup.html", "document.querySelector('.group')?.textContent ?? ''");
+  check("card-popup: cards listed first on a pay page", group === "银行卡", String(group));
+  const btns = await rawcdp.evalIn(bcdp, "popup.html", "[...document.querySelectorAll('.dtop button')].map(b=>b.textContent).join(',')");
+  check("card-popup: 填充 button for the card", btns === "填充", String(btns));
+  const rows = await rawcdp.evalIn(bcdp, "popup.html", "[...document.querySelectorAll('.frow .fl')].map(b=>b.textContent).join(',')");
+  check("card-popup: card number and security code rows", rows === "卡号,安全码", String(rows));
+  await rawcdp.evalIn(bcdp, "popup.html", "document.querySelector('.dtop button').click()");
+  check("card-popup: number iframe filled", !!(await waitFor(async () => (await valueOf(fn, "#x")) === "4111111111111111", 4000)), `got ${await valueOf(fn, "#x")}`);
+  check("card-popup: expiry iframe filled", (await valueOf(fe, "#x")) === "08/29", `got ${await valueOf(fe, "#x")}`);
+  check("card-popup: CVC iframe filled", (await valueOf(fc, "#x")) === "123");
+  bcdp.close();
+  await page.close();
+}
+
+// 34. A login page with a 校验码 box is still a login page (no card menu), and card items never fill logins.
+async function cardNotOnLogin(env) {
+  const page = await env.context.newPage();
+  await page.goto(`${env.base}/plain`);
+  await page.click("#u");
+  const top = page.mainFrame();
+  await waitMenu(top);
+  const heads = await uiTexts(top, ".menu .head");
+  check("card-login: login page shows the login menu", heads.some((t) => t.includes("账号")), JSON.stringify(heads));
+  check("card-login: no card lookups on a login page", !readLog(env.logFile).some((l) => l.cmd === "cards"));
+  await page.close();
+}
+
+const ALL = { cardMenu, cardFloating, cardCn, cardFramesPopup, cardNotOnLogin, bastionCard, bastionMenu, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveDivButton, saveOnLeave, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
 const OPTIONAL = { csdnReal };
 
 (async () => {

@@ -27,6 +27,11 @@ ITEMS = [
      "urls": ["https://jump.bastion.localhost/"], "kind": "login", "totp": ""},
     {"id": "it-other", "title": "other", "username": "other@example.com", "password": "Other-Test-Pw-2",
      "urls": ["https://other.example"], "kind": "login", "totp": ""},
+    # Cards: test numbers only. "username" is the masked number, like the desktop app's summary.
+    {"id": "card-visa", "title": "招行 Visa", "username": "4111 **** 1111", "password": "", "urls": [], "kind": "card", "totp": "",
+     "card": {"number": "4111111111111111", "holder": "SCOTT LEE", "exp_month": "08", "exp_year": "2029", "cvv": "123"}},
+    {"id": "card-up", "title": "工行银联", "username": "6222 **** 0004", "password": "", "urls": [], "kind": "card", "totp": "",
+     "card": {"number": "6222020000000004", "holder": "张三", "exp_month": "12", "exp_year": "2031", "cvv": "456"}},
 ]
 LOCKED = os.environ.get("MOCK_LOCKED") == "1"
 
@@ -93,6 +98,19 @@ def handle(req):
         log({"cmd": "fill", "url": url, "ok": True, "id": item["id"]})
         # The fixture "secret" is the code itself: a fixed 6-digit TOTP for the test.
         return {"ok": True, "username": item["username"], "password": item["password"], "totp": item["totp"] or None}
+    if cmd == "cards":
+        cards = [i for i in ITEMS if i["kind"] == "card"]
+        log({"cmd": "cards", "count": len(cards)})
+        return {"ok": True, "items": [{"id": i["id"], "title": i["title"], "username": i["username"], "brand": None} for i in cards]}
+    if cmd == "fill_card":
+        item = next((i for i in ITEMS if i["id"] == req.get("id") and i["kind"] == "card"), None)
+        if item is None:
+            return {"ok": False, "error": "not_a_card"}
+        log({"cmd": "fill_card", "id": item["id"], "ok": True})
+        return {"ok": True, **item["card"]}
+    if cmd == "copy":
+        log({"cmd": "copy", "id": req.get("id"), "field": req.get("field")})
+        return {"ok": True}
     if cmd == "generate":
         import secrets, string
         o = {"length": 20, "lowercase": True, "uppercase": True, "digits": True, "symbols": True, "symbol_set": "", "exclude": ""}
@@ -119,7 +137,7 @@ def handle(req):
         q = req.get("query", "").strip().lower()
         hits = [i for i in ITEMS if not q or q in i["title"].lower() or q in i["username"].lower()]
         return {"ok": True, "items": [{"id": i["id"], "title": i["title"], "username": i["username"],
-                                       "url": i["urls"][0], "kind": i["kind"], "has_totp": bool(i["totp"])} for i in hits]}
+                                       "url": (i["urls"] or [None])[0], "kind": i["kind"], "has_totp": bool(i["totp"])} for i in hits]}
     return {"ok": False, "error": "unknown command %s" % cmd}
 
 
