@@ -475,6 +475,8 @@ label.slider input {
   flex-direction: column;
   gap: 14px;
   max-width: 760px;
+  /* Centered in a wide (maximized) window instead of hugging the sidebar. */
+  margin: 0 auto;
 }
 .item-head {
   display: flex;
