@@ -390,10 +390,27 @@ document.getElementById("ok").onclick = function () {
       `<h3>意见反馈</h3><form onsubmit="return false"><label for="n">姓名</label><input id="n" name="name">
   <label for="a">地址</label><input id="a" name="address"><label for="c">内容</label><textarea id="c" name="content"></textarea><button>提交</button></form>`,
     ),
+  // Checkout with a billing address next to the card (autocomplete "billing …"); the city box is prefilled.
+  "/checkout-billing": () =>
+    page(
+      "checkout-billing",
+      `<h3>Payment</h3><form id="pay" onsubmit="return false">
+  <input id="cn" autocomplete="cc-number" placeholder="Card number">
+  <input id="ce" autocomplete="cc-exp" placeholder="MM / YY">
+  <input id="cv" autocomplete="cc-csc" placeholder="CVC">
+  <h4>Billing address</h4>
+  <input id="b1" autocomplete="billing address-line1" placeholder="Address">
+  <input id="bc" autocomplete="billing address-level2" placeholder="City" value="Prefilled City">
+  <select id="bs" autocomplete="billing address-level1"><option value="">State</option><option value="CA">California</option><option value="DE">Delaware</option></select>
+  <input id="bz" autocomplete="billing postal-code" placeholder="ZIP">
+  <select id="bk" autocomplete="billing country"><option value="">Country</option><option value="CN">China</option><option value="US">United States</option></select>
+  <input id="bp" type="tel" autocomplete="billing tel" placeholder="Phone">
+  <button>Pay</button></form>`,
+    ),
   // Stripe-style: every card box in its own small cross-site iframe.
   "/checkout-frames": (h) => {
     const f = (k) => `<iframe id="f-${k}" src="http://js.payframe.localhost:${h.port}/pf?f=${k}" style="width:320px;height:46px"></iframe>`;
-    return page("checkout-frames", `<h3>Pay with card</h3>${f("number")}${f("exp")}${f("cvc")}<button id="paybtn">Pay</button>`);
+    return page("checkout-frames", `<h3>Pay with card</h3>${f("number")}${f("exp")}${f("cvc")}${f("zip")}<button id="paybtn">Pay</button>`);
   },
   "/pf": (h) => {
     const k = new URLSearchParams(h.search).get("f");
@@ -401,6 +418,7 @@ document.getElementById("ok").onclick = function () {
       number: '<input id="x" name="cardnumber" autocomplete="cc-number" placeholder="Card number">',
       exp: '<input id="x" name="exp-date" autocomplete="cc-exp" placeholder="MM / YY">',
       cvc: '<input id="x" name="cvc" autocomplete="cc-csc" placeholder="CVC">',
+      zip: '<input id="x" name="postal" autocomplete="billing postal-code" placeholder="ZIP">',
     }[k];
     return `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:4px} input{width:280px;padding:4px}</style></head><body>${box}</body></html>`;
   },

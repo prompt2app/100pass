@@ -18,6 +18,7 @@ import {
   api,
   AuditReport,
   canonicalField,
+  BILLING_FIELDS,
   CARD_FIELDS,
   cardBrandOf,
   compactFields,
@@ -29,6 +30,7 @@ import {
   IDENTITY_FIELDS,
   normalizeFields,
   parseLabeledText,
+  parsePasted,
   Issue,
   Item,
   ItemData,
@@ -1092,19 +1094,34 @@ function ItemEditor({
   const [shown, setShown] = useState<Set<string>>(() => new Set(isNew ? [...fixedNames] : []));
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState("");
-  /** Fill the fixed boxes from pasted "街道：… / 城市：…" text. */
+  /**
+   * Add pasted "街道：… / 城市：… / 开户行：…" text to the item: recognised lines fill their boxes, other
+   * labelled lines become extra fields (an existing field with the same name is updated). Boxes the text
+   * doesn't mention keep their values.
+   */
   const applyPaste = (text: string) => {
-    const found = parseLabeledText(d.kind, text);
+    const { fields: found, extra } = parsePasted(d.kind, text);
     const names = Object.keys(found);
-    if (!names.length) {
+    if (!names.length && !extra.length) {
       // Pasted into the wrong kind of item: say where it belongs.
       const other = d.kind === "card" ? "identity" : "card";
       if (Object.keys(parseLabeledText(other, text)).length) return toast(t(other === "identity" ? "app.editor.pasteIsAddress" : "app.editor.pasteIsCard"), true);
       return toast(t("app.editor.pasteNone"), true);
     }
-    setD((p) => ({ ...p, fields: p.fields.map((f) => (found[f.name] != null ? { ...f, value: found[f.name] } : f)) }));
+    setD((p) => {
+      let fields = p.fields.map((f) => (found[f.name] != null ? { ...f, value: found[f.name] } : f));
+      for (const [label, value] of extra) {
+        const i = fields.findIndex((f) => f.name.trim() === label);
+        if (i >= 0) fields = fields.map((f, j) => (j === i ? { ...f, value } : f));
+        else fields = [...fields.filter((f) => f.name.trim() || f.value.trim()), { name: label, value, secret: false }];
+      }
+      // A new card with no title yet: name it after the card, e.g. "Visa 1111".
+      const num = found.number ?? "";
+      const title = !p.title.trim() && p.kind === "card" && num.length >= 4 ? `${cardBrandOf(num) ?? kindLabel.card} ${num.slice(-4)}` : p.title;
+      return { ...p, title, fields };
+    });
     setShown((p) => new Set([...p, ...names]));
-    toast(t("app.editor.pasteDone", { n: names.length }));
+    toast(t("app.editor.pasteDone", { n: names.length + extra.length }));
     setPasteText("");
     setPasteOpen(false);
   };
@@ -1235,6 +1252,7 @@ function ItemEditor({
       {d.fields.map((f, i) =>
         fixedNames.includes(f.name) ? (
           <label key={i}>
+            {d.kind === "card" && f.name === BILLING_FIELDS[0] && <div className="small-text muted section-title">{t("common.billingAddress")}</div>}
             {fieldLabel[f.name] ?? f.name}
             <div className="input-row">
               <input

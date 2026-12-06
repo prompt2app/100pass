@@ -225,7 +225,9 @@ export const emptyItem = (kind: ItemKind = "login"): ItemData => ({
 // ---------- card / identity fields ----------
 
 /** The fixed fields of a card and an identity, in display order. Secret ones are masked. */
-export const CARD_FIELDS = ["cardholder", "number", "expiry", "cvv", "pin"] as const;
+/** A card's billing address (optional): US / international checkouts ask for it next to the card. */
+export const BILLING_FIELDS = ["address", "city", "province", "postal_code", "country", "phone"] as const;
+export const CARD_FIELDS = ["cardholder", "number", "expiry", "cvv", "pin", ...BILLING_FIELDS] as const;
 export const IDENTITY_FIELDS = ["full_name", "id_number", "phone", "email", "country", "province", "city", "district", "address", "postal_code"] as const;
 const SECRET_FIELDS = new Set(["number", "cvv", "pin", "id_number"]);
 
@@ -256,6 +258,11 @@ const ALIASES: Partial<Record<ItemKind, Record<string, string>>> = {
     "邮编": "postal_code", "邮政编码": "postal_code", "zip": "postal_code", "zip code": "postal_code", "zipcode": "postal_code", "postal code": "postal_code", "postcode": "postal_code", "郵便番号": "postal_code",
   },
 };
+
+// A card's billing address uses the identity's address labels (街道, 城市, 州, 邮编, 电话 ...).
+for (const [label, name] of Object.entries(ALIASES.identity ?? {})) {
+  if ((BILLING_FIELDS as readonly string[]).includes(name) && !(label in ALIASES.card!)) ALIASES.card![label] = name;
+}
 
 /** "202806", "2028-06", "06/2028", "0628" → "06/28" (what cards print); anything else unchanged. */
 export function formatExpiry(v: string): string {
@@ -350,8 +357,17 @@ export function cardBrandOf(n: string): string | null {
  * Lines without a known label are recognised by shape where that is safe: e-mail, phone, postal code, card number.
  */
 export function parseLabeledText(kind: ItemKind, text: string): Record<string, string> {
+  return parsePasted(kind, text).fields;
+}
+
+/**
+ * parseLabeledText plus the labelled lines that match none of the fixed boxes ("开户行：招商银行"), which the
+ * editor adds as extra fields so nothing pasted is lost.
+ */
+export function parsePasted(kind: ItemKind, text: string): { fields: Record<string, string>; extra: [string, string][] } {
   const fixed: readonly string[] = kind === "card" ? CARD_FIELDS : kind === "identity" ? IDENTITY_FIELDS : [];
   const out: Record<string, string> = {};
+  const extra: [string, string][] = [];
   const lines = text.split(/\r?\n|[;；]/).map((l) => l.trim()).filter(Boolean);
   const loose: string[] = [];
   // Known labels, longest first, so "卡号 6222 …" / "Card number 4111 …" work without a colon too.
@@ -369,17 +385,18 @@ export function parseLabeledText(kind: ItemKind, text: string): Record<string, s
       }
     }
     if (fixed.includes(name) && value && !out[name]) out[name] = value;
+    else if (m && !fixed.includes(name) && m[2].trim()) extra.push([m[1].trim(), m[2].trim()]);
     else loose.push(m ? m[2].trim() : line);
   }
   for (const v of loose) {
     const digits = v.replace(/[\s-]/g, "");
     if (kind === "identity" && !out.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) out.email = v;
-    else if (kind === "identity" && !out.phone && /^\+?[\d\s()-]{7,}$/.test(v) && digits.replace(/[()+]/g, "").length >= 7) out.phone = v;
+    else if (!out.phone && /^\+?[\d\s()-]{7,}$/.test(v) && digits.replace(/[()+]/g, "").length >= 7) out.phone = v;
     else if (kind === "card" && !out.number && /^\d{12,19}$/.test(digits)) out.number = digits;
   }
   if (out.number) out.number = out.number.replace(/[\s-]/g, "");
   if (out.expiry) out.expiry = formatExpiry(out.expiry);
-  return out;
+  return { fields: out, extra };
 }
 
 /** Fields worth saving: fixed fields left empty are dropped again. */

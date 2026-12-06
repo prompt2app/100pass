@@ -728,6 +728,8 @@ async function cardFramesPopup(env) {
   check("card-popup: number iframe filled", !!(await waitFor(async () => (await valueOf(fn, "#x")) === "4111111111111111", 4000)), `got ${await valueOf(fn, "#x")}`);
   check("card-popup: expiry iframe filled", (await valueOf(fe, "#x")) === "08/29", `got ${await valueOf(fe, "#x")}`);
   check("card-popup: CVC iframe filled", (await valueOf(fc, "#x")) === "123");
+  const fz = await fr("zip");
+  check("card-popup: billing ZIP iframe filled", !!(await waitFor(async () => (await valueOf(fz, "#x")) === "19801", 3000)), `got ${await valueOf(fz, "#x")}`);
   bcdp.close();
   await page.close();
 }
@@ -816,6 +818,24 @@ async function addressNotFeedback(env) {
   await page.close();
 }
 
+// 33c. The card's billing address goes into the billing boxes of the same payment form; a prefilled box stays.
+async function cardBilling(env) {
+  const page = await env.context.newPage();
+  await page.goto(`${SHOP}/checkout-billing`);
+  await page.click("#cn");
+  const top = page.mainFrame();
+  check("card-billing: menu opens", await waitMenu(top));
+  await clickMenuItem(top);
+  check("card-billing: card filled", !!(await waitFor(async () => (await valueOf(top, "#cn")) === "4111111111111111", 4000)));
+  check("card-billing: street", (await valueOf(top, "#b1")) === "123 River Road", `got ${await valueOf(top, "#b1")}`);
+  check("card-billing: prefilled city kept", (await valueOf(top, "#bc")) === "Prefilled City", `got ${await valueOf(top, "#bc")}`);
+  check("card-billing: state select Delaware → DE", (await valueOf(top, "#bs")) === "DE", `got ${await valueOf(top, "#bs")}`);
+  check("card-billing: ZIP", (await valueOf(top, "#bz")) === "19801");
+  check("card-billing: country select", (await valueOf(top, "#bk")) === "US", `got ${await valueOf(top, "#bk")}`);
+  check("card-billing: phone", (await valueOf(top, "#bp")) === "302-555-1234");
+  await page.close();
+}
+
 // 34. A login page with a 校验码 box is still a login page (no card menu), and card items never fill logins.
 async function cardNotOnLogin(env) {
   const page = await env.context.newPage();
@@ -829,7 +849,7 @@ async function cardNotOnLogin(env) {
   await page.close();
 }
 
-const ALL = { addressCn, addressEnPopup, addressNotFeedback, cardMenu, cardFloating, cardCn, cardCvvHints, cardFramesPopup, cardNotOnLogin, bastionCard, bastionMenu, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveDivButton, saveOnLeave, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
+const ALL = { cardBilling, addressCn, addressEnPopup, addressNotFeedback, cardMenu, cardFloating, cardCn, cardCvvHints, cardFramesPopup, cardNotOnLogin, bastionCard, bastionMenu, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveDivButton, saveOnLeave, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
 const OPTIONAL = { csdnReal };
 
 (async () => {

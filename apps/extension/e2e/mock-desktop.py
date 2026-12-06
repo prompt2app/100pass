@@ -29,7 +29,8 @@ ITEMS = [
      "urls": ["https://other.example"], "kind": "login", "totp": ""},
     # Cards: test numbers only. "username" is the masked number, like the desktop app's summary.
     {"id": "card-visa", "title": "招行 Visa", "username": "4111 **** 1111", "password": "", "urls": [], "kind": "card", "totp": "",
-     "card": {"number": "4111111111111111", "holder": "SCOTT LEE", "exp_month": "08", "exp_year": "2029", "cvv": "123"}},
+     "card": {"number": "4111111111111111", "holder": "SCOTT LEE", "exp_month": "08", "exp_year": "2029", "cvv": "123",
+              "billing": {"street": "123 River Road", "city": "Wilmington", "province": "Delaware", "postal_code": "19801", "country": "US", "phone": "302-555-1234"}}},
     {"id": "card-up", "title": "工行银联", "username": "6222 **** 0004", "password": "", "urls": [], "kind": "card", "totp": "",
      "card": {"number": "6222020000000004", "holder": "张三", "exp_month": "12", "exp_year": "2031", "cvv": "456"}},
     # Identities (addresses): test data only.

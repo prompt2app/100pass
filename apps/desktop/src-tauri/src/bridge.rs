@@ -213,7 +213,10 @@ fn handle(app: &AppHandle, req: Request) -> Result<Value, String> {
                 return Err("not_a_card".into());
             }
             let c = vault_core::model::card_fill(&item.data);
-            Ok(json!({"ok": true, "number": c.number, "holder": c.holder, "exp_month": c.exp_month, "exp_year": c.exp_year, "cvv": c.cvv}))
+            // The card's billing address (street, city, state, ZIP, country, phone), if it has one.
+            let b = vault_core::model::address_fill(&item.data);
+            let billing = json!({"street": b.street, "city": b.city, "province": b.province, "postal_code": b.postal_code, "country": b.country, "phone": b.phone});
+            Ok(json!({"ok": true, "number": c.number, "holder": c.holder, "exp_month": c.exp_month, "exp_year": c.exp_year, "cvv": c.cvv, "billing": billing}))
         }
         // Identities (name and city only) for an address form.
         "identities" => {

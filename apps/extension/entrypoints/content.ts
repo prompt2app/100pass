@@ -190,7 +190,8 @@ function run() {
   // ---------- payment cards ----------
 
   type CardRole = "number" | "holder" | "given" | "family" | "exp" | "month" | "year" | "cvv";
-  type CardData = { number: string; holder: string; exp_month: string; exp_year: string; cvv: string };
+  type Billing = { street: string; city: string; province: string; postal_code: string; country: string; phone: string };
+  type CardData = { number: string; holder: string; exp_month: string; exp_year: string; cvv: string; billing?: Billing | null };
   type CardBox = HTMLInputElement | HTMLSelectElement;
   const AUTOCOMPLETE_ROLE: Record<string, CardRole> = {
     "cc-number": "number",
@@ -364,6 +365,44 @@ function run() {
     for (const b of boxes.get("holder") ?? []) if (!(b as HTMLInputElement).value) put(b, c.holder);
     for (const b of boxes.get("given") ?? []) if (!(b as HTMLInputElement).value) put(b, words.length > 1 ? words.slice(0, -1).join(" ") : c.holder);
     for (const b of boxes.get("family") ?? []) if (!(b as HTMLInputElement).value && words.length > 1) put(b, words.at(-1)!);
+    if (c.billing) n += fillBilling(c.billing, scope);
+    return n;
+  }
+
+  /** A billing box of the payment form: autocomplete="billing …", or an address box next to the card number. */
+  function billingRole(b: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement): AddrRole | null {
+    if (b.disabled || (b as HTMLInputElement).readOnly || cardRole(b) || !visible(b)) return null;
+    if (b instanceof HTMLInputElement && !["text", "tel", "email", "number", ""].includes(b.type)) return null;
+    const r = addrHint(b as CardBox);
+    if (!r || !["street", "line2", "city", "province", "district", "postal", "country", "tel"].includes(r)) return null;
+    const billing = /\bbilling\b/i.test(b.getAttribute("autocomplete") ?? "");
+    return billing || nearCardNumber(b as CardBox) ? r : null;
+  }
+
+  /** Fill the card's billing address into the empty billing boxes. Returns how many were filled. */
+  function fillBilling(a: Billing, scope: ParentNode): number {
+    const value: Partial<Record<AddrRole, string>> = {
+      street: a.street, city: a.city, province: a.province, postal: a.postal_code, country: a.country, tel: a.phone,
+    };
+    let n = 0;
+    for (const b of scope.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea")) {
+      const r = billingRole(b);
+      const v = r ? value[r] : "";
+      if (!r || !v || (b.value && !(b instanceof HTMLSelectElement))) continue;
+      if (b instanceof HTMLSelectElement) {
+        if (b.value) continue;
+        const names = r === "country" ? countryNames(v) : [v];
+        if (names.some((x) => selectText(b, x, true)) || names.some((x) => x.length >= 3 && selectText(b, x))) n++;
+      } else if (b instanceof HTMLTextAreaElement) {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(b, v);
+        b.dispatchEvent(new Event("input", { bubbles: true }));
+        b.dispatchEvent(new Event("change", { bubbles: true }));
+        n++;
+      } else {
+        setValue(b, v);
+        n++;
+      }
+    }
     return n;
   }
 
@@ -1404,7 +1443,12 @@ function run() {
         break;
       case "card-probe":
         // Every frame with card boxes on screen answers (Stripe-style forms: one iframe per field).
-        if ([...cardBoxes().values()].flat().some(cardShown)) send({ type: "card-here", id: msg.id, probe: msg.probe }).catch(() => {});
+        // Also frames that only hold billing boxes (Stripe puts the ZIP in its own iframe).
+        if (
+          [...cardBoxes().values()].flat().some(cardShown) ||
+          [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")].some((b) => billingRole(b) && /\bbilling\b/i.test(b.getAttribute("autocomplete") ?? ""))
+        )
+          send({ type: "card-here", id: msg.id, probe: msg.probe }).catch(() => {});
         break;
       case "addr-probe":
         if ([...document.querySelectorAll("input, select, textarea")].some((b) => visible(b as HTMLElement) && isAddrField(b)))

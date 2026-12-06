@@ -325,7 +325,7 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
       if (!done) return { ok: false, error: "expired" };
       const r = await native({ cmd: "fill_card", id: String(msg.id ?? "") });
       if (!r.ok) return { ok: false, error: r.error };
-      const card = { number: r.number, holder: r.holder, exp_month: r.exp_month, exp_year: r.exp_year, cvv: r.cvv };
+      const card = { number: r.number, holder: r.holder, exp_month: r.exp_month, exp_year: r.exp_year, cvv: r.cvv, billing: r.billing ?? null };
       await chrome.tabs.sendMessage(sender.tab.id, { type: "do-card-fill", card }, { frameId: sender.frameId }).catch(() => {});
       done(true);
       return { ok: true };
