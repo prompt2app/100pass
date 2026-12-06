@@ -349,11 +349,7 @@ fn origin_of(url: &str) -> String {
 }
 
 pub fn show_window(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
+    crate::show_main_window(app);
 }
 
 // ---------- registering the native host with browsers ----------

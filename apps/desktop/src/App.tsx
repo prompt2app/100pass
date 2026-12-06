@@ -17,9 +17,17 @@ import {
 import {
   api,
   AuditReport,
+  canonicalField,
+  CARD_FIELDS,
+  cardBrandOf,
+  compactFields,
   emptyItem,
   Field,
   fieldLabel,
+  formatExpiry,
+  groupDigits,
+  IDENTITY_FIELDS,
+  normalizeFields,
   Issue,
   Item,
   ItemData,
@@ -775,13 +783,20 @@ function ItemView({
             }
           />
         ))}
-        {d.fields.map((f, i) => (
+        {shownFields(d).map(({ f, name, part }, i) => (
           <CopyRow
             key={i}
-            label={fieldLabel[f.name] ?? f.name}
-            value={f.value}
+            label={fieldLabel[name] ?? f.name}
+            value={name === "expiry" && d.kind === "card" ? formatExpiry(f.value) : name === "number" && d.kind === "card" ? groupDigits(f.value) : f.value}
             secret={f.secret}
-            onCopy={copy(f.name, fieldLabel[f.name] ?? f.name)}
+            onCopy={
+              part
+                ? () => {
+                    api.copyText(f.value);
+                    toast(t("app.toast.copiedWhat", { what: fieldLabel[name] ?? name }));
+                  }
+                : copy(f.name, fieldLabel[name] ?? f.name)
+            }
           />
         ))}
         {d.notes && (
@@ -1001,6 +1016,37 @@ function Generator({ onUse }: { onUse: (pw: string) => void }) {
   );
 }
 
+/**
+ * Fields as the detail view shows them: cards and identities in their fixed order under our labels (imported
+ * 号码 / 持卡人姓名 show as 卡号 / 持卡人), empty ones and the stated card network left out. `f.name` stays the
+ * stored name, which copying looks up.
+ */
+function shownFields(d: ItemData): { f: Field; name: string; part?: boolean }[] {
+  const fixed: readonly string[] = d.kind === "card" ? CARD_FIELDS : d.kind === "identity" ? IDENTITY_FIELDS : [];
+  const list: { f: Field; name: string; part?: boolean }[] = d.fields.flatMap((f) => {
+    const name = canonicalField(d.kind, f.name);
+    // A 1Password address is stored as JSON: show its parts (copied one by one, not as JSON).
+    if (d.kind === "identity" && name === "address" && f.value.trim().startsWith("{")) {
+      try {
+        const o = JSON.parse(f.value) as Record<string, string>;
+        const parts: [string, string | undefined][] = [["country", o.country], ["province", o.state], ["city", o.city], ["address", o.street], ["postal_code", o.zip]];
+        return parts.filter(([, v]) => v).map(([n, v]) => ({ f: { name: n, value: String(v), secret: false }, name: n, part: true }));
+      } catch {
+        /* shown as stored */
+      }
+    }
+    return [{ f, name }];
+  });
+  if (!fixed.length) return list;
+  // As in the editor: a 3-digit "PIN" on a card without a CVV is the CVV.
+  if (d.kind === "card" && !list.some((x) => x.name === "cvv" && x.f.value)) {
+    const pin = list.find((x) => x.name === "pin" && /^\d{3}$/.test(x.f.value.trim()));
+    if (pin) pin.name = "cvv";
+  }
+  const rank = (n: string) => (fixed.includes(n) ? fixed.indexOf(n) : fixed.length);
+  return list.filter(({ f, name }) => f.value.trim() && !(d.kind === "card" && name === "brand")).sort((a, b) => rank(a.name) - rank(b.name));
+}
+
 function ItemEditor({
   initial,
   isNew,
@@ -1014,7 +1060,17 @@ function ItemEditor({
   onCancel: () => void;
   onSave: (d: ItemData) => Promise<void>;
 }) {
-  const [d, setD] = useState<ItemData>(() => ({ ...initial, urls: initial.urls.length ? initial.urls : initial.kind === "login" ? [""] : [] }));
+  const [d, setD] = useState<ItemData>(() => ({
+    ...initial,
+    urls: initial.urls.length ? initial.urls : initial.kind === "login" ? [""] : [],
+    // Cards and identities get their fixed boxes; imported labels (号码, 持卡人姓名 ...) are mapped onto them.
+    fields: normalizeFields(initial.kind, initial.fields),
+  }));
+  const fixedNames: readonly string[] = d.kind === "card" ? CARD_FIELDS : d.kind === "identity" ? IDENTITY_FIELDS : [];
+  // Each hidden box of a card / identity has its own 显示 button.
+  const [shown, setShown] = useState<Set<string>>(() => new Set(isNew ? [...fixedNames] : []));
+  const toggleShown = (name: string) => setShown((p) => (p.has(name) ? new Set([...p].filter((x) => x !== name)) : new Set([...p, name])));
+  const isFixed = (f: Field) => fixedNames.includes(f.name) || (d.kind === "card" && f.name === "brand");
   const [showPw, setShowPw] = useState(isNew);
   const [gen, setGen] = useState(false);
   const [tagText, setTagText] = useState(initial.tags.join(", "));
@@ -1028,7 +1084,7 @@ function ItemEditor({
     if (!d.title.trim() && !d.urls[0]) return toast(t("app.editor.needTitle"), true);
     setBusy(true);
     try {
-      await onSave({ ...d, tags: tagText.split(/[,，]/).map((s) => s.trim()).filter(Boolean) });
+      await onSave({ ...d, fields: compactFields(d.kind, d.fields), tags: tagText.split(/[,，]/).map((s) => s.trim()).filter(Boolean) });
     } catch (err) {
       toast(errText(err), true);
     } finally {
@@ -1108,7 +1164,34 @@ function ItemEditor({
           </label>
         </>
       )}
-      {d.fields.map((f, i) => (
+      {d.fields.map((f, i) =>
+        fixedNames.includes(f.name) ? (
+          <label key={i}>
+            {fieldLabel[f.name] ?? f.name}
+            <div className="input-row">
+              <input
+                className={f.secret || f.name === "expiry" ? "mono" : ""}
+                type={f.secret && !shown.has(f.name) ? "password" : "text"}
+                value={f.name === "number" && (shown.has(f.name) || !f.secret) ? groupDigits(f.value) : f.value}
+                placeholder={f.name === "expiry" ? "MM/YY" : ""}
+                inputMode={["number", "cvv", "pin", "postal_code"].includes(f.name) ? "numeric" : undefined}
+                onChange={(e) => setField(i, { value: f.name === "number" ? e.target.value.replace(/[^\d]/g, "") : e.target.value })}
+                onBlur={f.name === "expiry" ? (e) => setField(i, { value: formatExpiry(e.target.value) }) : undefined}
+                autoComplete="off"
+              />
+              {f.secret && (
+                <button type="button" className="small" onClick={() => toggleShown(f.name)}>
+                  {shown.has(f.name) ? t("app.btn.hide") : t("app.btn.show")}
+                </button>
+              )}
+              {f.name === "number" && cardBrandOf(f.value) && <span className="small-text muted">{cardBrandOf(f.value)}</span>}
+            </div>
+          </label>
+        ) : null,
+      )}
+      {fixedNames.length > 0 && <div className="small-text muted">{t("common.otherFields")}</div>}
+      {d.fields.map((f, i) =>
+        isFixed(f) ? null : (
         <label key={i}>
           {fieldLabel[f.name] ?? (
             <input className="field-name" value={f.name} placeholder={t("app.editor.fieldName")} onChange={(e) => setField(i, { name: e.target.value })} />
@@ -1130,7 +1213,8 @@ function ItemEditor({
             </button>
           </div>
         </label>
-      ))}
+        ),
+      )}
       <button type="button" className="link" onClick={() => set("fields", [...d.fields, { name: "", value: "", secret: false }])}>
         {t("app.editor.addField")}
       </button>

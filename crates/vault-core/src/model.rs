@@ -127,7 +127,7 @@ const CVV_NAMES: &[&str] = &[
     "cvv", "cvc", "csc", "cvv2", "cvn", "cid", "security code", "verification number", "verificationnumber", "verification code",
     "card verification", "安全码", "校验码", "验证码", "卡验证码", "信用卡验证码", "cvv2码", "安全代码", "セキュリティコード", "セキュリティーコード",
 ];
-const PIN_NAMES: &[&str] = &["pin", "pin码", "pin 码", "密码", "取款密码", "交易密码", "暗証番号"];
+const PIN_NAMES: &[&str] = &["pin", "pin码", "pin 码", "pin code", "密码", "取款密码", "交易密码", "暗証番号"];
 
 /// What the browser extension fills into a payment form. Expiry is split into a two-digit month and a
 /// four-digit year so the page can get any format (MM/YY, MM/YYYY, separate selects).
@@ -181,6 +181,13 @@ fn unnamed_cvv(d: &ItemData) -> Option<&str> {
         .find(|f| {
             let v = f.value.trim();
             f.secret && v.len() == len && v.chars().all(|c| c.is_ascii_digit()) && !PIN_NAMES.contains(&f.name.trim().to_lowercase().as_str())
+        })
+        // Bank PINs are 4–6 digits: a 3-digit "PIN" on a card without a CVV is the CVV typed into the wrong box.
+        .or_else(|| {
+            (len == 3)
+                .then(|| d.fields.iter().find(|f| PIN_NAMES.contains(&f.name.trim().to_lowercase().as_str())))
+                .flatten()
+                .filter(|f| f.value.trim().len() == 3 && f.value.trim().chars().all(|c| c.is_ascii_digit()))
         })
         .map(|f| f.value.trim())
 }
@@ -398,6 +405,11 @@ mod card_tests {
         let hidden = |name: &str, value: &str| Field { name: name.into(), value: value.into(), secret: true };
         let d = ItemData { kind: ItemKind::Card, fields: vec![f("number", "4111111111111111"), hidden("PIN", "123"), hidden("Prüfnummer", "456")], ..Default::default() };
         assert_eq!(card_fill(&d).cvv, "456");
+        // No CVV, but a 3-digit "PIN 码" (1Password import): that is the CVV. A real 6-digit PIN is not.
+        let d = ItemData { kind: ItemKind::Card, fields: vec![f("号码", "6228480012346511"), hidden("PIN 码", "789")], ..Default::default() };
+        assert_eq!(card_fill(&d).cvv, "789");
+        let d = ItemData { kind: ItemKind::Card, fields: vec![f("号码", "6228480012346511"), hidden("PIN 码", "123456")], ..Default::default() };
+        assert_eq!(card_fill(&d).cvv, "");
         let d = ItemData { kind: ItemKind::Card, fields: vec![f("number", "4111111111111111"), f("exp_month", "3"), f("exp_year", "31"), f("verification number", "999")], ..Default::default() };
         let c = card_fill(&d);
         assert_eq!((c.exp_month.as_str(), c.exp_year.as_str(), c.cvv.as_str()), ("03", "2031", "999"));

@@ -272,6 +272,11 @@ async fn check_update(app: AppHandle) -> CmdResult<UpdateState> {
 fn apply_dock_icon(app: &AppHandle, show: bool) {
     #[cfg(target_os = "macos")]
     {
+        // Menu-bar only while the window is open would hide the window: that waits until it is closed.
+        let window_open = app.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(false);
+        if !show && window_open {
+            return;
+        }
         let policy = if show { tauri::ActivationPolicy::Regular } else { tauri::ActivationPolicy::Accessory };
         let _ = app.set_activation_policy(policy);
     }
@@ -731,15 +736,32 @@ fn spawn_auto_lock(app: AppHandle) {
 }
 
 /// Shows the main window, used by the tray, Dock click and second launches.
-fn show_main_window(app: &AppHandle) {
-    if let Some(state) = app.try_state::<Shared>() {
-        let dock = state.lock().unwrap().settings.show_dock_icon;
-        apply_dock_icon(app, dock);
-    }
+pub(crate) fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+    }
+    activate_app(app);
+}
+
+/// macOS: make 100Pass the active app, so the window comes in front of other apps' windows.
+/// A menu-bar-only app (Dock icon off) cannot take the activation: opening it again from Spotlight /
+/// Launchpad / the extension left the window behind whatever was in front. So while the window is open
+/// it is a regular app (its Dock icon shows); closing the window puts the saved choice back
+/// (see CloseRequested). Switching back while the window is open would hide the window again.
+#[allow(unused_variables)]
+fn activate_app(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.run_on_main_thread(|| {
+            let Some(mtm) = objc2::MainThreadMarker::new() else { return };
+            let ns_app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+            ns_app.setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Regular);
+            ns_app.activate();
+            #[allow(deprecated)]
+            ns_app.activateIgnoringOtherApps(true);
+        });
     }
 }
 
