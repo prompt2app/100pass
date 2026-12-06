@@ -108,6 +108,7 @@ fn parse_data(v: &Value) -> Result<ParsedImport> {
 }
 
 fn convert_item(it: &Value, vault_name: &str, warnings: &mut Vec<String>) -> ItemData {
+    let is_card = str_of(&it["categoryUuid"]) == "002";
     let ov = &it["overview"];
     let det = &it["details"];
     let mut d = ItemData {
@@ -190,9 +191,14 @@ fn convert_item(it: &Value, vault_name: &str, warnings: &mut Vec<String>) -> Ite
             }
             let secret = kind == "concealed" || kind == "creditCardNumber";
             // Card numbers and types get our own field names, whatever language the export used.
-            let name = match kind {
-                "creditCardNumber" => "number".to_string(),
-                "creditCardType" => "brand".to_string(),
+            let name = match (kind, str_of(&f["id"]).as_str()) {
+                ("creditCardNumber", _) => "number".to_string(),
+                ("creditCardType", _) => "brand".to_string(),
+                // Card fields by 1Password's own ids: the titles are in the export's language (验证码, 有效期 ...).
+                (_, "cvv") if is_card => "cvv".to_string(),
+                (_, "expiry") if is_card => "expiry".to_string(),
+                (_, "cardholder") if is_card => "cardholder".to_string(),
+                (_, "pin") if is_card => "pin".to_string(),
                 _ => label_or(&label, &sec_title, kind),
             };
             d.fields.push(Field {
@@ -257,7 +263,7 @@ mod tests {
        "details":{"notesPlain":"recovery: 1-2","loginFields":[{"designation":"username","value":"scott","name":"username"},{"designation":"password","value":"pw1","name":"password"}],
          "sections":[{"title":"Security","fields":[{"title":"one-time password","value":{"totp":"otpauth://totp/GitHub?secret=ABC"}},{"title":"PIN","value":{"concealed":{"value":"4321"}}}]}]}},
       {"categoryUuid":"003","overview":{"title":"Wifi"},"details":{"notesPlain":"router pass","sections":[]}},
-      {"categoryUuid":"002","overview":{"title":"Visa"},"details":{"sections":[{"title":"Card","fields":[{"title":"number","value":{"creditCardNumber":"4111111111111111"}},{"title":"cvv","value":{"concealed":{"value":"123"}}}]}]}},
+      {"categoryUuid":"002","overview":{"title":"Visa"},"details":{"sections":[{"title":"Card","fields":[{"title":"number","value":{"creditCardNumber":"4111111111111111"}},{"id":"cvv","title":"验证码","value":{"concealed":{"value":"123"}}}]}]}},
       {"categoryUuid":"004","overview":{"title":"Me"},"details":{"sections":[{"title":"Name","fields":[{"title":"first","value":{"string":"Scott"}}]}]}},
       {"categoryUuid":"001","trashed":true,"overview":{"title":"Old"},"details":{"loginFields":[{"designation":"username","value":"x"}]}},
       {"categoryUuid":"006","state":"archived","overview":{"title":"Passport scan"},"details":{}}
@@ -287,6 +293,8 @@ mod tests {
         assert_eq!(p.items[1].kind, ItemKind::Note);
         assert_eq!(p.items[1].notes, "router pass");
         assert_eq!(p.items[2].kind, ItemKind::Card);
+        // The CVV is titled in the export's language (验证码); it gets our own name from its 1Password id.
+        assert!(p.items[2].fields.iter().any(|f| f.name == "cvv" && f.value == "123" && f.secret));
         assert!(
             p.items[2]
                 .fields

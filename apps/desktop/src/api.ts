@@ -210,7 +210,12 @@ export const emptyItem = (kind: ItemKind = "login"): ItemData => ({
             { name: "id_number", value: "", secret: true },
             { name: "phone", value: "", secret: false },
             { name: "email", value: "", secret: false },
+            { name: "country", value: "", secret: false },
+            { name: "province", value: "", secret: false },
+            { name: "city", value: "", secret: false },
+            { name: "district", value: "", secret: false },
             { name: "address", value: "", secret: false },
+            { name: "postal_code", value: "", secret: false },
           ]
         : [],
   tags: [],

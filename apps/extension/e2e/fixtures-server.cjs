@@ -339,6 +339,57 @@ document.getElementById("ok").onclick = function () {
 <script>document.getElementById("paybtn").onclick = function () { document.getElementById("result").textContent = "PAID"; };</script>`,
     );
   },
+  // CVV labelled only "卡背面后三位" (?v=back) or not labelled at all, just maxlength=3 (?v=bare); an SMS-code box nearby.
+  "/checkout-cvv": (h) => {
+    const bare = new URLSearchParams(h.search).get("v") === "bare";
+    return page(
+      "checkout-cvv",
+      `<h3>信用卡支付</h3><div class="pay">
+  <label for="k">信用卡号</label><input id="k" name="cardNo">
+  <label for="e">有效期</label><input id="e" name="validDate" placeholder="MM/YY">
+  ${bare ? '<input id="c" name="f3" maxlength="3">' : '<label for="c">卡背面后三位</label><input id="c" name="backNum" type="password">'}
+  <label for="sms">短信验证码</label><input id="sms" name="smsCode" maxlength="4">
+  </div>`,
+    );
+  },
+  // Chinese shipping address: no autocomplete, province / city selects, street in a textarea.
+  "/address-cn": () =>
+    page(
+      "address-cn",
+      `<h3>新增收货地址</h3><form id="addr" onsubmit="return false">
+  <label for="n">收货人</label><input id="n" name="consignee">
+  <label for="t">手机号码</label><input id="t" name="mobile">
+  <label for="pv">所在省</label><select id="pv" name="province"><option value="">请选择</option><option value="11">北京</option><option value="31">上海</option></select>
+  <label for="ct">城市</label><select id="ct" name="city"><option value="">请选择</option><option value="1101">北京市</option><option value="3101">上海市</option></select>
+  <label for="ds">区县</label><input id="ds" name="district">
+  <label for="st">详细地址</label><textarea id="st" name="detail"></textarea>
+  <label for="pc">邮编</label><input id="pc" name="zip">
+  <button id="save">保存</button></form>`,
+    ),
+  // English checkout with autocomplete="shipping ..." and a country select.
+  "/address-en": () =>
+    page(
+      "address-en",
+      `<h3>Shipping</h3><form id="ship" onsubmit="return false">
+  <input id="em" type="email" autocomplete="email" placeholder="Email">
+  <input id="fn" autocomplete="shipping given-name" placeholder="First name">
+  <input id="ln" autocomplete="shipping family-name" placeholder="Last name">
+  <select id="co" autocomplete="shipping country"><option value="">Country</option><option value="CN">China</option><option value="US">United States</option></select>
+  <input id="a1" autocomplete="shipping address-line1" placeholder="Address">
+  <input id="a2" autocomplete="shipping address-line2" placeholder="Apartment, suite, etc.">
+  <input id="ci" autocomplete="shipping address-level2" placeholder="City">
+  <input id="sp" autocomplete="shipping address-level1" placeholder="State">
+  <input id="zp" autocomplete="shipping postal-code" placeholder="ZIP code">
+  <input id="ph" type="tel" autocomplete="shipping tel" placeholder="Phone">
+  <button>Continue</button></form>`,
+    ),
+  // A feedback form with 姓名 and 地址 is not an address form.
+  "/feedback": () =>
+    page(
+      "feedback",
+      `<h3>意见反馈</h3><form onsubmit="return false"><label for="n">姓名</label><input id="n" name="name">
+  <label for="a">地址</label><input id="a" name="address"><label for="c">内容</label><textarea id="c" name="content"></textarea><button>提交</button></form>`,
+    ),
   // Stripe-style: every card box in its own small cross-site iframe.
   "/checkout-frames": (h) => {
     const f = (k) => `<iframe id="f-${k}" src="http://js.payframe.localhost:${h.port}/pf?f=${k}" style="width:320px;height:46px"></iframe>`;

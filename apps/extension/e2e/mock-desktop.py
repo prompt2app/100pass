@@ -32,6 +32,13 @@ ITEMS = [
      "card": {"number": "4111111111111111", "holder": "SCOTT LEE", "exp_month": "08", "exp_year": "2029", "cvv": "123"}},
     {"id": "card-up", "title": "工行银联", "username": "6222 **** 0004", "password": "", "urls": [], "kind": "card", "totp": "",
      "card": {"number": "6222020000000004", "holder": "张三", "exp_month": "12", "exp_year": "2031", "cvv": "456"}},
+    # Identities (addresses): test data only.
+    {"id": "id-home", "title": "家", "username": "张三 · 北京市", "password": "", "urls": [], "kind": "identity", "totp": "",
+     "address": {"name": "张三", "given": "", "family": "", "phone": "13800000000", "email": "zs@example.com", "country": "中国",
+                 "province": "北京市", "city": "北京市", "district": "海淀区", "street": "中关村大街 1 号", "line2": "", "postal_code": "100080"}},
+    {"id": "id-us", "title": "US office", "username": "Scott Lee · Austin", "password": "", "urls": [], "kind": "identity", "totp": "",
+     "address": {"name": "Scott Lee", "given": "Scott", "family": "Lee", "phone": "512-555-0100", "email": "scott@example.com", "country": "us",
+                 "province": "TX", "city": "Austin", "district": "", "street": "1 Main St", "line2": "Suite 200", "postal_code": "73301"}},
 ]
 LOCKED = os.environ.get("MOCK_LOCKED") == "1"
 
@@ -108,6 +115,16 @@ def handle(req):
             return {"ok": False, "error": "not_a_card"}
         log({"cmd": "fill_card", "id": item["id"], "ok": True})
         return {"ok": True, **item["card"]}
+    if cmd == "identities":
+        ids = [i for i in ITEMS if i["kind"] == "identity"]
+        log({"cmd": "identities", "count": len(ids)})
+        return {"ok": True, "items": [{"id": i["id"], "title": i["title"], "username": i["username"]} for i in ids]}
+    if cmd == "fill_identity":
+        item = next((i for i in ITEMS if i["id"] == req.get("id") and i["kind"] == "identity"), None)
+        if item is None:
+            return {"ok": False, "error": "not_an_identity"}
+        log({"cmd": "fill_identity", "id": item["id"], "ok": True})
+        return {"ok": True, **item["address"]}
     if cmd == "copy":
         log({"cmd": "copy", "id": req.get("id"), "field": req.get("field")})
         return {"ok": True}

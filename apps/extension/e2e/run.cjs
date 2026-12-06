@@ -732,6 +732,90 @@ async function cardFramesPopup(env) {
   await page.close();
 }
 
+// 33b. CVV boxes with only a Chinese hint, or no label at all; the SMS-code box next to them stays empty.
+async function cardCvvHints(env) {
+  for (const v of ["back", "bare"]) {
+    const page = await env.context.newPage();
+    await page.goto(`${SHOP}/checkout-cvv?v=${v}`);
+    await page.click("#k");
+    const top = page.mainFrame();
+    check(`card-cvv(${v}): menu opens`, await waitMenu(top));
+    await clickMenuItem(top);
+    check(`card-cvv(${v}): number filled`, !!(await waitFor(async () => (await valueOf(top, "#k")) === "4111111111111111", 4000)));
+    check(`card-cvv(${v}): expiry filled`, (await valueOf(top, "#e")) === "08/29", `got ${await valueOf(top, "#e")}`);
+    check(`card-cvv(${v}): CVV filled`, (await valueOf(top, "#c")) === "123", `got ${await valueOf(top, "#c")}`);
+    check(`card-cvv(${v}): SMS box untouched`, (await valueOf(top, "#sms")) === "");
+    await page.close();
+  }
+}
+
+// ---------------- addresses ----------------
+
+// 35. Chinese shipping form: menu on 收货人 lists identities; picking one fills name, phone, province / city
+// selects, district, textarea street and postal code.
+async function addressCn(env) {
+  const page = await env.context.newPage();
+  await page.goto(`${SHOP}/address-cn`);
+  await page.click("#n");
+  const top = page.mainFrame();
+  check("addr-cn: menu opens on 收货人", await waitMenu(top));
+  const heads = await uiTexts(top, ".menu .head");
+  check("addr-cn: menu lists addresses", heads.some((t) => t.includes("地址")), JSON.stringify(heads));
+  await clickMenuItem(top);
+  check("addr-cn: name filled", !!(await waitFor(async () => (await valueOf(top, "#n")) === "张三", 4000)), `got ${await valueOf(top, "#n")}`);
+  check("addr-cn: phone", (await valueOf(top, "#t")) === "13800000000");
+  check("addr-cn: province select (北京市 → 北京)", (await valueOf(top, "#pv")) === "11", `got ${await valueOf(top, "#pv")}`);
+  check("addr-cn: city select", (await valueOf(top, "#ct")) === "1101", `got ${await valueOf(top, "#ct")}`);
+  check("addr-cn: district", (await valueOf(top, "#ds")) === "海淀区");
+  check("addr-cn: street textarea", (await valueOf(top, "#st")) === "中关村大街 1 号", `got ${await valueOf(top, "#st")}`);
+  check("addr-cn: postal code", (await valueOf(top, "#pc")) === "100080");
+  check("addr-cn: no login lookup for the phone box", !readLog(env.logFile).some((l) => l.cmd === "find"));
+  await page.close();
+}
+
+// 36. English shipping form via the popup: identities listed first, autocomplete tokens, country select.
+async function addressEnPopup(env) {
+  const page = await env.context.newPage();
+  await page.goto(`${SHOP}/address-en`);
+  await page.bringToFront();
+  await new Promise((r) => setTimeout(r, 1500));
+  const [sw] = env.context.serviceWorkers();
+  await sw.evaluate(() => chrome.action.openPopup());
+  const bcdp = await rawcdp.connect(env.userData);
+  await waitFor(async () => (await rawcdp.evalIn(bcdp, "popup.html", "document.querySelectorAll('.row').length >= 2")) === true, 5000);
+  const group = await rawcdp.evalIn(bcdp, "popup.html", "document.querySelector('.group')?.textContent ?? ''");
+  check("addr-popup: addresses listed first", group === "地址", String(group));
+  // Pick the US identity (second row) and fill.
+  await rawcdp.evalIn(bcdp, "popup.html", "[...document.querySelectorAll('.row')].find(r=>r.textContent.includes('US office')).click()");
+  await rawcdp.evalIn(bcdp, "popup.html", "document.querySelector('.dtop button').click()");
+  const top = page.mainFrame();
+  check("addr-popup: first name", !!(await waitFor(async () => (await valueOf(top, "#fn")) === "Scott", 4000)), `got ${await valueOf(top, "#fn")}`);
+  check("addr-popup: last name", (await valueOf(top, "#ln")) === "Lee");
+  check("addr-popup: country select", (await valueOf(top, "#co")) === "US", `got ${await valueOf(top, "#co")}`);
+  check("addr-popup: line 1 / line 2", (await valueOf(top, "#a1")) === "1 Main St" && (await valueOf(top, "#a2")) === "Suite 200");
+  check("addr-popup: city / state / zip", (await valueOf(top, "#ci")) === "Austin" && (await valueOf(top, "#sp")) === "TX" && (await valueOf(top, "#zp")) === "73301");
+  check("addr-popup: phone / email", (await valueOf(top, "#ph")) === "512-555-0100" && (await valueOf(top, "#em")) === "scott@example.com");
+  // The Chinese identity says 中国: the English select picks China.
+  await page.evaluate(() => (document.querySelector("#co").value = ""));
+  await page.click("#a1");
+  await waitMenu(top);
+  await clickMenuItem(top);
+  check("addr-popup: 中国 → China in an English select", !!(await waitFor(async () => (await valueOf(top, "#co")) === "CN", 4000)), `got ${await valueOf(top, "#co")}`);
+  bcdp.close();
+  await page.close();
+}
+
+// 37. A feedback form (姓名 + 地址 + 内容) is not an address form: no menu.
+async function addressNotFeedback(env) {
+  const page = await env.context.newPage();
+  await page.goto(`${SHOP}/feedback`);
+  await page.click("#a");
+  await new Promise((r) => setTimeout(r, 1200));
+  check("addr-feedback: no address menu", (await menuCount(page.mainFrame())) === 0);
+  check("addr-feedback: no identity lookup", !readLog(env.logFile).some((l) => l.cmd === "identities"));
+  await page.close();
+}
+
 // 34. A login page with a 校验码 box is still a login page (no card menu), and card items never fill logins.
 async function cardNotOnLogin(env) {
   const page = await env.context.newPage();
@@ -745,7 +829,7 @@ async function cardNotOnLogin(env) {
   await page.close();
 }
 
-const ALL = { cardMenu, cardFloating, cardCn, cardFramesPopup, cardNotOnLogin, bastionCard, bastionMenu, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveDivButton, saveOnLeave, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
+const ALL = { addressCn, addressEnPopup, addressNotFeedback, cardMenu, cardFloating, cardCn, cardCvvHints, cardFramesPopup, cardNotOnLogin, bastionCard, bastionMenu, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveDivButton, saveOnLeave, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
 const OPTIONAL = { csdnReal };
 
 (async () => {

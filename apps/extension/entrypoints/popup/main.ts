@@ -175,7 +175,20 @@ function detailPane(it: Item, onSite: boolean) {
     else toast(t("popup.fillFailed"));
   };
   const top: HTMLElement[] = [];
-  if (it.kind === "card") {
+  if (it.kind === "identity") {
+    // Identities fill the address form of the current tab (收货人, 手机, 省市区, 详细地址, 邮编 ...).
+    top.push(
+      h("button", {
+        className: "p",
+        textContent: t("popup.fillCard"),
+        onclick: async () => {
+          const r = await send({ type: "fill-address-tab", id: it.id });
+          if (r.ok) window.close();
+          else toast(r.error === "no_card_field" ? t("content.hintNoAddressField") : t("popup.fillFailed"));
+        },
+      }),
+    );
+  } else if (it.kind === "card") {
     // Cards fit any shop: fill into the payment form of the current tab (all frames that show card boxes).
     top.push(
       h("button", {
@@ -202,7 +215,7 @@ function detailPane(it: Item, onSite: boolean) {
   if (it.kind === "card") {
     // The number is shown masked; copying is done by the desktop app (cleared from the clipboard later).
     rows.append(row(t("fields.cardNumber"), it.username || "••••", "card_number", true), row(t("fields.cvv"), "•••", "card_cvv", true));
-  } else if (it.username) {
+  } else if (it.username && it.kind !== "identity") {
     rows.append(
       h("div", { className: "frow", onclick: copy("username"), title: t("popup.clickToCopy") }, h("div", { className: "fl" }, t("fields.username")), h("div", { className: "fv" }, it.username), h("span", { className: "fc" }, t("common.copy"))),
     );
@@ -219,6 +232,7 @@ function detailPane(it: Item, onSite: boolean) {
     pane.append(h("div", { className: "site" }, h("div", { className: "fl" }, t("fields.website")), h("div", { className: "fv link", title: it.url }, it.url)));
   }
   if (it.kind === "card") pane.append(h("p", { className: "muted" }, t("popup.cardHint")));
+  else if (it.kind === "identity") pane.append(h("p", { className: "muted" }, t("popup.addressHint")));
   else if (it.kind && it.kind !== "login") pane.append(h("p", { className: "muted" }, t("popup.nonLoginHint")));
   return pane;
 }
@@ -336,10 +350,12 @@ async function render() {
     const allItems: Item[] = (all.ok ? all.items : []).filter((i: Item) => !siteIds.has(i.id));
     // On a payment page, the cards come first.
     const cards = site.card_page ? allItems.filter((i) => i.kind === "card") : [];
+    const ids = site.addr_page ? allItems.filter((i) => i.kind === "identity") : [];
     show([
       [t("popup.groupCards"), cards],
+      [t("popup.groupAddresses"), ids],
       [t("popup.groupThisSite"), siteItems.map((i) => ({ ...i, kind: "login" }))],
-      [t("popup.groupAll"), allItems.filter((i) => !cards.includes(i))],
+      [t("popup.groupAll"), allItems.filter((i) => !cards.includes(i) && !ids.includes(i))],
     ]);
   };
   await loadAll();

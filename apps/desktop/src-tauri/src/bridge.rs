@@ -215,6 +215,29 @@ fn handle(app: &AppHandle, req: Request) -> Result<Value, String> {
             let c = vault_core::model::card_fill(&item.data);
             Ok(json!({"ok": true, "number": c.number, "holder": c.holder, "exp_month": c.exp_month, "exp_year": c.exp_year, "cvv": c.cvv}))
         }
+        // Identities (name and city only) for an address form.
+        "identities" => {
+            let f = vault_core::ListFilter { kind: Some(ItemKind::Identity), ..Default::default() };
+            let list: Vec<Value> = v
+                .list(&f)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .take(50)
+                .map(|i| json!({"id": i.id, "title": i.title, "username": i.subtitle}))
+                .collect();
+            Ok(json!({"ok": true, "items": list}))
+        }
+        // An address for filling, after a real click (like cards, not tied to a site).
+        "fill_identity" => {
+            let item = v.get(&req.id).map_err(|e| e.to_string())?;
+            if item.data.kind != ItemKind::Identity {
+                return Err("not_an_identity".into());
+            }
+            let a = vault_core::model::address_fill(&item.data);
+            let mut out = serde_json::to_value(&a).map_err(|e| e.to_string())?;
+            out["ok"] = json!(true);
+            Ok(out)
+        }
         // Search everything (popup), still without secrets.
         "search" => {
             let f = vault_core::ListFilter { query: req.query.clone(), ..Default::default() };

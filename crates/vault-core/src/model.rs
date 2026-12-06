@@ -75,6 +75,11 @@ impl Item {
         let subtitle = match d.kind {
             ItemKind::Login => d.username.clone(),
             ItemKind::Card => card_number(d).map(mask_card).unwrap_or_default(),
+            ItemKind::Identity => {
+                let a = address_fill(d);
+                let line: Vec<&str> = [a.name.as_str(), a.city.as_str()].into_iter().filter(|x| !x.is_empty()).collect();
+                if line.is_empty() { d.notes.lines().next().unwrap_or("").chars().take(40).collect() } else { line.join(" · ") }
+            }
             _ => d.notes.lines().next().unwrap_or("").chars().take(40).collect(),
         };
         ItemSummary {
@@ -117,7 +122,12 @@ const HOLDER_NAMES: &[&str] = &["cardholder", "cardholder name", "cardholdername
 const EXPIRY_NAMES: &[&str] = &["expiry", "expiry date", "expiration", "expiration date", "exp", "expires", "有效期", "有效期至", "有効期限"];
 const EXP_MONTH_NAMES: &[&str] = &["exp_month", "expmonth", "expiry month", "有效期月", "有効期限（月）"];
 const EXP_YEAR_NAMES: &[&str] = &["exp_year", "expyear", "expiry year", "有效期年", "有効期限（年）"];
-const CVV_NAMES: &[&str] = &["cvv", "cvc", "csc", "cvv2", "cvn", "security code", "verification number", "verificationnumber", "安全码", "校验码", "セキュリティコード"];
+// 1Password's Chinese export calls the CVV 验证码; imports keep the label as the field name.
+const CVV_NAMES: &[&str] = &[
+    "cvv", "cvc", "csc", "cvv2", "cvn", "cid", "security code", "verification number", "verificationnumber", "verification code",
+    "card verification", "安全码", "校验码", "验证码", "卡验证码", "信用卡验证码", "cvv2码", "安全代码", "セキュリティコード", "セキュリティーコード",
+];
+const PIN_NAMES: &[&str] = &["pin", "pin码", "pin 码", "密码", "取款密码", "交易密码", "暗証番号"];
 
 /// What the browser extension fills into a payment form. Expiry is split into a two-digit month and a
 /// four-digit year so the page can get any format (MM/YY, MM/YYYY, separate selects).
@@ -163,6 +173,18 @@ pub fn parse_expiry(s: &str) -> Option<(String, String)> {
     Some((format!("{month:02}"), year))
 }
 
+/// A hidden field of exactly 3 digits (4 on Amex) under a label we don't know, that isn't the PIN.
+fn unnamed_cvv(d: &ItemData) -> Option<&str> {
+    let len = if card_brand_of(d) == Some("amex") { 4 } else { 3 };
+    d.fields
+        .iter()
+        .find(|f| {
+            let v = f.value.trim();
+            f.secret && v.len() == len && v.chars().all(|c| c.is_ascii_digit()) && !PIN_NAMES.contains(&f.name.trim().to_lowercase().as_str())
+        })
+        .map(|f| f.value.trim())
+}
+
 /// The values to fill for a card item (any of them may be empty).
 pub fn card_fill(d: &ItemData) -> CardFill {
     let number: String = card_number(d).unwrap_or("").chars().filter(|c| c.is_ascii_digit()).collect();
@@ -178,7 +200,7 @@ pub fn card_fill(d: &ItemData) -> CardFill {
         holder: field_named(d, HOLDER_NAMES).unwrap_or("").to_string(),
         exp_month,
         exp_year,
-        cvv: field_named(d, CVV_NAMES).unwrap_or("").to_string(),
+        cvv: field_named(d, CVV_NAMES).or_else(|| unnamed_cvv(d)).unwrap_or("").to_string(),
     }
 }
 
@@ -229,6 +251,85 @@ pub fn card_brand(n: &str) -> Option<&'static str> {
         _ if p2 == 36 || p2 == 38 || p2 == 39 || (300..=305).contains(&(p4 / 10)) => "diners",
         _ => return None,
     })
+}
+
+
+// ---------- addresses (identity items) ----------
+
+const NAME_NAMES: &[&str] = &["full_name", "full name", "name", "姓名", "收货人", "收件人", "氏名", "名前"];
+const GIVEN_NAMES: &[&str] = &["first_name", "first name", "given name", "firstname", "名"];
+const FAMILY_NAMES: &[&str] = &["last_name", "last name", "family name", "surname", "lastname", "姓"];
+const PHONE_NAMES: &[&str] = &["phone", "mobile", "tel", "telephone", "手机号", "手机", "电话", "联系电话", "電話番号", "電話"];
+const EMAIL_NAMES: &[&str] = &["email", "e-mail", "邮箱", "电子邮箱", "メール", "メールアドレス"];
+const COUNTRY_NAMES: &[&str] = &["country", "国家", "国家/地区", "国家或地区", "国", "国・地域"];
+const PROVINCE_NAMES: &[&str] = &["province", "state", "region", "省", "省份", "都道府県"];
+const CITY_NAMES: &[&str] = &["city", "town", "市", "城市", "市区町村"];
+const DISTRICT_NAMES: &[&str] = &["district", "county", "区", "区县", "县", "区/县"];
+const STREET_NAMES: &[&str] = &["address", "street", "address line 1", "address1", "地址", "详细地址", "街道", "街道地址", "收货地址", "住所", "番地"];
+const LINE2_NAMES: &[&str] = &["address line 2", "address2", "apartment", "地址2", "建物名"];
+const POSTAL_NAMES: &[&str] = &["postal_code", "postal code", "postcode", "zip", "zip code", "邮编", "邮政编码", "郵便番号"];
+
+/// What the browser extension fills into an address form (any part may be empty).
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct AddressFill {
+    pub name: String,
+    pub given: String,
+    pub family: String,
+    pub phone: String,
+    pub email: String,
+    pub country: String,
+    pub province: String,
+    pub city: String,
+    pub district: String,
+    pub street: String,
+    pub line2: String,
+    pub postal_code: String,
+}
+
+/// The address of an identity item. Structured fields win; a 1Password import keeps the address as
+/// JSON ({"street","city","state","zip","country"}), which is taken apart here.
+pub fn address_fill(d: &ItemData) -> AddressFill {
+    let get = |names: &[&str]| field_named(d, names).unwrap_or("").to_string();
+    let mut a = AddressFill {
+        name: get(NAME_NAMES),
+        given: get(GIVEN_NAMES),
+        family: get(FAMILY_NAMES),
+        phone: get(PHONE_NAMES),
+        email: get(EMAIL_NAMES),
+        country: get(COUNTRY_NAMES),
+        province: get(PROVINCE_NAMES),
+        city: get(CITY_NAMES),
+        district: get(DISTRICT_NAMES),
+        street: get(STREET_NAMES),
+        line2: get(LINE2_NAMES),
+        postal_code: get(POSTAL_NAMES),
+    };
+    if a.street.trim_start().starts_with('{') {
+        if let Ok(serde_json::Value::Object(m)) = serde_json::from_str::<serde_json::Value>(&a.street) {
+            let s = |k: &str| m.get(k).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let fill = |slot: &mut String, v: String| {
+                if slot.is_empty() {
+                    *slot = v;
+                }
+            };
+            a.street = s("street");
+            fill(&mut a.city, s("city"));
+            fill(&mut a.province, s("state"));
+            fill(&mut a.postal_code, s("zip"));
+            fill(&mut a.country, s("country"));
+        }
+    }
+    if a.name.is_empty() && !(a.given.is_empty() && a.family.is_empty()) {
+        let cjk = a.family.chars().any(|c| c > '\u{2e80}');
+        a.name = if cjk { format!("{}{}", a.family, a.given) } else { format!("{} {}", a.given, a.family).trim().to_string() };
+    }
+    if a.given.is_empty() && a.family.is_empty() {
+        if let Some((g, f)) = a.name.trim().rsplit_once(' ') {
+            a.given = g.trim().to_string();
+            a.family = f.trim().to_string();
+        }
+    }
+    a
 }
 
 #[cfg(test)]
@@ -290,8 +391,38 @@ mod card_tests {
         let d = ItemData { kind: ItemKind::Card, fields: vec![f("持卡人姓名", "张三"), f("号码", "6228480012346511"), f("有效期", "202806")], ..Default::default() };
         let c = card_fill(&d);
         assert_eq!((c.holder.as_str(), c.exp_month.as_str(), c.exp_year.as_str()), ("张三", "06", "2028"));
+        // 1Password (Chinese) labels the CVV 验证码.
+        let d = ItemData { kind: ItemKind::Card, fields: vec![f("号码", "6228480012346511"), f("验证码", "321")], ..Default::default() };
+        assert_eq!(card_fill(&d).cvv, "321");
+        // Unknown label: a hidden 3-digit field is the CVV, a field named PIN is not.
+        let hidden = |name: &str, value: &str| Field { name: name.into(), value: value.into(), secret: true };
+        let d = ItemData { kind: ItemKind::Card, fields: vec![f("number", "4111111111111111"), hidden("PIN", "123"), hidden("Prüfnummer", "456")], ..Default::default() };
+        assert_eq!(card_fill(&d).cvv, "456");
         let d = ItemData { kind: ItemKind::Card, fields: vec![f("number", "4111111111111111"), f("exp_month", "3"), f("exp_year", "31"), f("verification number", "999")], ..Default::default() };
         let c = card_fill(&d);
         assert_eq!((c.exp_month.as_str(), c.exp_year.as_str(), c.cvv.as_str()), ("03", "2031", "999"));
+    }
+
+    #[test]
+    fn address_values() {
+        let f = |name: &str, value: &str| Field { name: name.into(), value: value.into(), secret: false };
+        // Our identity template.
+        let d = ItemData {
+            kind: ItemKind::Identity,
+            fields: vec![f("full_name", "张三"), f("phone", "13800000000"), f("province", "北京市"), f("city", "北京市"), f("district", "海淀区"), f("address", "中关村大街 1 号"), f("postal_code", "100080")],
+            ..Default::default()
+        };
+        let a = address_fill(&d);
+        assert_eq!((a.name.as_str(), a.district.as_str(), a.street.as_str(), a.postal_code.as_str()), ("张三", "海淀区", "中关村大街 1 号", "100080"));
+        assert_eq!(Item { id: "x".into(), created_at: 0, updated_at: 0, trashed_at: None, password_changed_at: None, data: d }.summary().subtitle, "张三 · 北京市");
+        // 1Password import: the address is JSON, the name is split.
+        let d = ItemData {
+            kind: ItemKind::Identity,
+            fields: vec![f("first name", "Scott"), f("last name", "Lee"), f("address", r#"{"city":"Austin","country":"us","state":"TX","street":"1 Main St","zip":"73301"}"#)],
+            ..Default::default()
+        };
+        let a = address_fill(&d);
+        assert_eq!(a.name, "Scott Lee");
+        assert_eq!((a.street.as_str(), a.city.as_str(), a.province.as_str(), a.postal_code.as_str(), a.country.as_str()), ("1 Main St", "Austin", "TX", "73301", "us"));
     }
 }

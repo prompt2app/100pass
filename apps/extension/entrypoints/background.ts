@@ -179,10 +179,12 @@ async function offerPayCard(tabId: number, frameUrl: string, topUrl: string): Pr
   return { ok: true, items: items.length };
 }
 
-/** Does the active tab's current page have a card form (for the popup to list cards first)? */
-async function tabHasCardForm(tab: chrome.tabs.Tab): Promise<boolean> {
+const addrPageKey = (tabId: number) => `addrpage:${tabId}`;
+
+/** Does the active tab's current page have a card form (or, with addrPageKey, an address form)? */
+async function tabHasCardForm(tab: chrome.tabs.Tab, keyOf = cardPageKey): Promise<boolean> {
   if (tab.id == null || !tab.url) return false;
-  const k = cardPageKey(tab.id);
+  const k = keyOf(tab.id);
   const v = (await chrome.storage.session.get(k))[k] as { site: string; at: number } | undefined;
   return !!v && v.site === registrableSite(tab.url);
 }
@@ -194,13 +196,13 @@ const cardProbes = new Map<string, (ok: boolean) => void>();
  * Fill a card into the frames of the tab that show card boxes. Answers ok once a frame was filled,
  * or no_card_field when no frame answered within 1.5 s.
  */
-async function fillCardProbe(tabId: number, id: string): Promise<Reply> {
+async function fillCardProbe(tabId: number, id: string, type: "card-probe" | "addr-probe" = "card-probe"): Promise<Reply> {
   const probe = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const answered = new Promise<boolean>((res) => {
     cardProbes.set(probe, res);
     setTimeout(() => res(false), 1500);
   });
-  await chrome.tabs.sendMessage(tabId, { type: "card-probe", id, probe }).catch(() => {});
+  await chrome.tabs.sendMessage(tabId, { type, id, probe }).catch(() => {});
   const ok = await answered;
   setTimeout(() => cardProbes.delete(probe), 15000);
   return ok ? { ok: true } : { ok: false, error: "no_card_field" };
@@ -224,7 +226,7 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
   const fromContent = sender.tab != null && sender.id === chrome.runtime.id && sender.url != null;
   const fromPopup = sender.tab == null && sender.id === chrome.runtime.id && (sender.url ?? "").startsWith(chrome.runtime.getURL(""));
   const frameUrl = sender.url ?? "";
-  const popupOnly = ["status", "show", "generate", "search", "copy", "find-tab", "fill-tab", "fill-card-tab"];
+  const popupOnly = ["status", "show", "generate", "search", "copy", "find-tab", "fill-tab", "fill-card-tab", "fill-address-tab"];
   if (popupOnly.includes(msg?.type) && !fromPopup && msg?.type !== "show") return { ok: false, error: "forbidden" };
   switch (msg?.type) {
     // ----- from content scripts (URL taken from the sender frame) -----
@@ -328,6 +330,31 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
       done(true);
       return { ok: true };
     }
+    // ----- addresses (identity items), same flow as cards -----
+    case "addr-seen": {
+      if (!fromContent || sender.tab?.id == null) return { ok: false };
+      await chrome.storage.session.set({ [addrPageKey(sender.tab.id)]: { site: registrableSite(sender.tab.url ?? frameUrl), at: Date.now() } });
+      return { ok: true };
+    }
+    case "identities":
+      if (!fromContent) return { ok: false };
+      return native({ cmd: "identities" }, 5000);
+    case "fill-address": {
+      if (!fromContent || sender.tab?.id == null) return { ok: false };
+      return fillCardProbe(sender.tab.id, String(msg.id ?? ""), "addr-probe");
+    }
+    case "addr-here": {
+      if (!fromContent || sender.tab?.id == null) return { ok: false };
+      const done = cardProbes.get(String(msg.probe ?? ""));
+      if (!done) return { ok: false, error: "expired" };
+      const r = await native({ cmd: "fill_identity", id: String(msg.id ?? "") });
+      if (!r.ok) return { ok: false, error: r.error };
+      const keys = ["name", "given", "family", "phone", "email", "country", "province", "city", "district", "street", "line2", "postal_code"];
+      const address = Object.fromEntries(keys.map((k) => [k, String(r[k] ?? "")]));
+      await chrome.tabs.sendMessage(sender.tab.id, { type: "do-addr-fill", address }, { frameId: sender.frameId }).catch(() => {});
+      done(true);
+      return { ok: true };
+    }
     // A frame wants to tell the user something (e.g. "finish the captcha"): show it in the top frame.
     case "hint": {
       if (!fromContent || sender.tab?.id == null) return { ok: false };
@@ -356,12 +383,17 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
       const tab = await activeTab();
       if (!tab?.url) return { ok: true, items: [] };
       const r = await native({ cmd: "find", url: tab.url });
-      return { ...r, card_page: await tabHasCardForm(tab) };
+      return { ...r, card_page: await tabHasCardForm(tab), addr_page: await tabHasCardForm(tab, addrPageKey) };
     }
     case "fill-card-tab": {
       const tab = await activeTab();
       if (!tab?.id) return { ok: false };
       return fillCardProbe(tab.id, String(msg.id ?? ""));
+    }
+    case "fill-address-tab": {
+      const tab = await activeTab();
+      if (!tab?.id) return { ok: false };
+      return fillCardProbe(tab.id, String(msg.id ?? ""), "addr-probe");
     }
     case "fill-tab": {
       // Popup click = explicit user action. Probe every frame of the active tab, not only the top one:
@@ -379,5 +411,5 @@ export default defineBackground(() => {
     handle(msg, sender).then(sendResponse);
     return true;
   });
-  chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove([pendingKey(tabId), lastFillKey(tabId), cardPageKey(tabId)]));
+  chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove([pendingKey(tabId), lastFillKey(tabId), cardPageKey(tabId), addrPageKey(tabId)]));
 });

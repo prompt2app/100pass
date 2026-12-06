@@ -30,7 +30,7 @@ function run() {
   // After the extension is updated or reloaded, scripts already in open pages are cut off from it
   // ("Extension context invalidated"). Then stay quiet, except when the user clicks one of our buttons:
   // tell them to reload the page instead of doing nothing.
-  const USER_ACTIONS = ["find", "show", "fill", "card-fill", "save-confirm", "cards", "fill-card"];
+  const USER_ACTIONS = ["find", "show", "fill", "card-fill", "save-confirm", "cards", "fill-card", "identities", "fill-address"];
   let orphaned = false;
   const send = <T = any>(msg: Record<string, unknown>): Promise<T> => {
     const cutOff = () => {
@@ -174,7 +174,7 @@ function run() {
 
   /** For a text field with no password field yet (two-step logins), treat it as a username field. */
   function looksLikeUsername(i: HTMLInputElement): boolean {
-    return isTextLike(i) && !isCardField(i) && (i.autocomplete === "username" || i.autocomplete === "email" || USER_HINT.test(attrs(i))) && !OTP_HINT.test(attrs(i));
+    return isTextLike(i) && !isCardField(i) && !isAddrField(i) && (i.autocomplete === "username" || i.autocomplete === "email" || USER_HINT.test(attrs(i))) && !OTP_HINT.test(attrs(i));
   }
 
   /** Does this frame currently show anything we could fill a login into? */
@@ -204,7 +204,9 @@ function run() {
   };
   const CC_NUMBER = /card.?num|card.?no\b|cardno|ccnum|cc.?number|卡号|カード番号/i;
   const CC_NUMBER_PLACEHOLDER = /\d{4}[\s-]\d{4}[\s-]\d{4}/;
-  const CC_CVV = /cvv|cvc|csc|cvn|security.?code|card.?code|card.?verif|安全码|校验码|セキュリティ/i;
+  const CC_CVV = /cvv|cvc|csc|cvn|security.?code|card.?code|card.?verif|安全码|校验码|卡验证码|信用卡验证码|后三位|末三位|背面|セキュリティ/i;
+  // A short box next to the card number that is none of these is the CVV, even unlabelled.
+  const NOT_CVV = /sms|短信|手机|phone|mobile|tel|captcha|图形|图片|邮编|postal|zip|pin|密码|password|one-time|coupon|优惠|promo/i;
   const CC_EXP = /expir|\bexp\b|exp[-_ .]?(date|month|year|mm|yy)|valid.?(thru|until|date)|有效期|有効期限|mm\s*\/\s*yy/i;
   const CC_MONTH = /month|\bmm\b|月/i;
   const CC_YEAR = /year|\byy(yy)?\b|年/i;
@@ -272,6 +274,7 @@ function run() {
       return "exp";
     }
     if (CC_HOLDER.test(h)) return "holder";
+    if (b instanceof HTMLInputElement && (b.maxLength === 3 || b.maxLength === 4) && !NOT_CVV.test(h)) return "cvv";
     return null;
   }
 
@@ -361,6 +364,169 @@ function run() {
     for (const b of boxes.get("holder") ?? []) if (!(b as HTMLInputElement).value) put(b, c.holder);
     for (const b of boxes.get("given") ?? []) if (!(b as HTMLInputElement).value) put(b, words.length > 1 ? words.slice(0, -1).join(" ") : c.holder);
     for (const b of boxes.get("family") ?? []) if (!(b as HTMLInputElement).value && words.length > 1) put(b, words.at(-1)!);
+    return n;
+  }
+
+  // ---------- addresses ----------
+
+  type AddrRole = "name" | "given" | "family" | "tel" | "email" | "country" | "province" | "city" | "district" | "street" | "line2" | "postal";
+  type AddrData = Record<"name" | "given" | "family" | "phone" | "email" | "country" | "province" | "city" | "district" | "street" | "line2" | "postal_code", string>;
+  const AUTOCOMPLETE_ADDR: Record<string, AddrRole> = {
+    name: "name",
+    "given-name": "given",
+    "family-name": "family",
+    tel: "tel",
+    "tel-national": "tel",
+    email: "email",
+    country: "country",
+    "country-name": "country",
+    "address-level1": "province",
+    "address-level2": "city",
+    "address-level3": "district",
+    "street-address": "street",
+    "address-line1": "street",
+    "address-line2": "line2",
+    "postal-code": "postal",
+  };
+  // Order matters: "email address" is an e-mail box, "address line 2" is not the street.
+  const ADDR_HINTS: [AddrRole, RegExp][] = [
+    ["email", /e-?mail|邮箱|メール/i],
+    ["postal", /zip|postal|post.?code|邮编|邮政编码|郵便番号/i],
+    ["tel", /phone|mobile|\btel\b|手机|电话|電話/i],
+    ["country", /country|国家|国\/地区/i],
+    ["line2", /address.?line.?2|address.?2|addr.?2|apartment|\bapt\b|suite|建物/i],
+    ["province", /province|\bstate\b|region|省|都道府県/i],
+    ["district", /district|county|区县|区\/县|县\/区|所在区/i],
+    ["city", /\bcity\b|town|城市|所在市|市区町村/i],
+    ["street", /详细地址|收货地址|街道|门牌|street|address.?line.?1|address.?1|\baddress\b|\baddr\b|地址|住所|番地/i],
+    ["given", /first.?name|given.?name|\bfname\b/i],
+    ["family", /last.?name|family.?name|surname|\blname\b/i],
+    ["name", /收货人|收件人|consignee|recipient|full.?name|\bname\b|姓名|氏名|お名前/i],
+  ];
+  // Never address boxes: searches, logins, coupons, web addresses.
+  const NOT_ADDR = /search|搜索|query|keyword|login|user|password|密码|coupon|promo|优惠|captcha|验证码|url|网址|website|\bip\b|card|卡号|company|公司/i;
+
+  function addrHint(b: CardBox): AddrRole | null {
+    const ac = (b.getAttribute("autocomplete") ?? "").toLowerCase().split(/\s+/);
+    for (const a of ac) if (AUTOCOMPLETE_ADDR[a]) return AUTOCOMPLETE_ADDR[a];
+    const h = boxHint(b);
+    if (NOT_ADDR.test(h)) return null;
+    for (const [role, re] of ADDR_HINTS) if (re.test(h)) return role;
+    return null;
+  }
+
+  /** Street boxes in this frame (cached briefly): an address form is one that has one. */
+  let streetsAt = 0;
+  let streets: CardBox[] = [];
+  function streetBoxes(): CardBox[] {
+    if (Date.now() - streetsAt > 500) {
+      streetsAt = Date.now();
+      streets = [...document.querySelectorAll<CardBox>("input, textarea")].filter(
+        (b) => cardTyped(b as Element) || b instanceof HTMLTextAreaElement,
+      ).filter((b) => visible(b) && !cardRole(b) && addrHint(b) === "street");
+    }
+    return streets;
+  }
+
+  /** The box sits in the same form / container as a street box, next to at least one more address part. */
+  function inAddressForm(b: CardBox): boolean {
+    const st = streetBoxes();
+    if (!st.length) return false;
+    const scopeOf = (x: Element): ParentNode | null => {
+      if ((x as CardBox).form) return (x as CardBox).form;
+      let n: HTMLElement | null = x.parentElement;
+      for (let d = 0; d < 6 && n; d++, n = n.parentElement) if (st.some((s) => n!.contains(s)) && n.querySelectorAll("input, select, textarea").length >= 3) return n;
+      return null;
+    };
+    const scope = scopeOf(b);
+    if (!scope || !st.some((s) => scope.contains(s))) return false;
+    // A lone "地址" box (a feedback form) is not an address form: it needs one more address part.
+    const parts = new Set([...scope.querySelectorAll<CardBox>("input, select, textarea")].filter(visible).map((x) => addrHint(x)).filter(Boolean));
+    return parts.size >= 2 && [...parts].some((r) => r !== "street" && r !== "email" && r !== "name");
+  }
+
+  /** What a box is in an address form (null outside one, and for card boxes). */
+  function addrRole(b: EventTarget | null): AddrRole | null {
+    if (!(b instanceof HTMLInputElement || b instanceof HTMLSelectElement || b instanceof HTMLTextAreaElement)) return null;
+    if (b instanceof HTMLInputElement && !["text", "tel", "email", "number", "search", ""].includes(b.type)) return null;
+    if (b.disabled || (b as HTMLInputElement).readOnly || cardRole(b)) return null;
+    const r = addrHint(b as CardBox);
+    return r && inAddressForm(b as CardBox) ? r : null;
+  }
+  const isAddrField = (b: EventTarget | null) => addrRole(b) != null;
+
+  /** Pick a <select> option by its text or value: "中国" / "China" / "CN", "北京" for "北京市". */
+  function selectText(sel: HTMLSelectElement, want: string, exactOnly = false) {
+    const w = want.trim().toLowerCase();
+    if (!w) return false;
+    const opts = [...sel.options].filter((o) => o.value !== "");
+    const t = (o: HTMLOptionElement) => o.text.trim().toLowerCase();
+    const opt =
+      opts.find((o) => t(o) === w || o.value.toLowerCase() === w) ??
+      (exactOnly ? undefined : opts.find((o) => t(o).length >= 2 && (w.startsWith(t(o)) || t(o).startsWith(w))));
+    if (!opt) return false;
+    sel.value = opt.value;
+    sel.dispatchEvent(new Event("input", { bubbles: true }));
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  }
+
+  // Country names as people write them, for country selects that use another language or the ISO code.
+  const COUNTRIES = [
+    ["cn", "china", "中国", "中国大陆", "中华人民共和国", "中国（大陆）"],
+    ["us", "usa", "united states", "united states of america", "美国", "アメリカ", "アメリカ合衆国"],
+    ["jp", "japan", "日本"],
+    ["hk", "hong kong", "香港", "中国香港"],
+    ["tw", "taiwan", "台湾", "中国台湾"],
+    ["mo", "macau", "macao", "澳门", "中国澳门"],
+    ["gb", "uk", "united kingdom", "great britain", "英国", "イギリス"],
+    ["sg", "singapore", "新加坡", "シンガポール"],
+    ["kr", "korea", "south korea", "韩国", "韓国"],
+    ["ca", "canada", "加拿大", "カナダ"],
+    ["au", "australia", "澳大利亚", "オーストラリア"],
+    ["de", "germany", "德国", "ドイツ"],
+    ["fr", "france", "法国", "フランス"],
+  ];
+  const countryNames = (c: string) => COUNTRIES.find((names) => names.includes(c.trim().toLowerCase())) ?? [c];
+
+  /** Fill an address into the address form of `near` (or this frame). Returns how many boxes were filled. */
+  function fillAddress(a: AddrData, near?: Element): number {
+    const scope: ParentNode = (near && (near as CardBox).form) || document;
+    const value: Record<AddrRole, string> = {
+      name: a.name, given: a.given, family: a.family, tel: a.phone, email: a.email, country: a.country,
+      province: a.province, city: a.city, district: a.district, street: a.street, line2: a.line2, postal: a.postal_code,
+    };
+    // A form without a district / line-2 box gets them folded into the street line.
+    const roles = new Set<AddrRole>();
+    const boxes: [AddrRole, HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement][] = [];
+    for (const b of scope.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea")) {
+      const r = visible(b) ? addrRole(b) : null;
+      if (r) {
+        roles.add(r);
+        boxes.push([r, b]);
+      }
+    }
+    if (!roles.has("line2") && a.line2) value.street = `${value.street} ${a.line2}`.trim();
+    if (!roles.has("given") && !roles.has("family") && !value.name) value.name = `${a.given} ${a.family}`.trim();
+    let n = 0;
+    for (const [r, b] of boxes) {
+      const v = value[r];
+      if (!v) continue;
+      if (b instanceof HTMLSelectElement) {
+        // Countries: any exact name or code first, so "au" never lands on "Austria" by prefix.
+        const names = r === "country" ? countryNames(v) : [v];
+        if (names.some((name) => selectText(b, name, true)) || names.some((name) => name.length >= 3 && selectText(b, name))) n++;
+      } else if (b instanceof HTMLTextAreaElement) {
+        b.focus();
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(b, v);
+        b.dispatchEvent(new Event("input", { bubbles: true }));
+        b.dispatchEvent(new Event("change", { bubbles: true }));
+        n++;
+      } else {
+        setValue(b, v);
+        n++;
+      }
+    }
     return n;
   }
 
@@ -563,13 +729,16 @@ function run() {
     positionMenu(menu, field);
   }
 
-  /** The in-field menu on a card box: the vault's cards; picking one fills the whole payment form. */
-  async function openCardMenu(field: CardBox) {
+  /**
+   * The in-field menu on a card box (the vault's cards) or an address box (identities); picking one fills
+   * the whole payment / address form.
+   */
+  async function openCardMenu(field: Element, kind: "card" | "address" = "card") {
     if (menuFor === field) return;
     closeMenu();
     const token = menuToken;
     menuFor = field as HTMLInputElement;
-    const r = await send<{ ok: boolean; error?: string; items?: CardItem[] }>({ type: "cards" }).catch(() => null);
+    const r = await send<{ ok: boolean; error?: string; items?: CardItem[] }>({ type: kind === "card" ? "cards" : "identities" }).catch(() => null);
     if (token !== menuToken || !r) return;
     const menu = el("div", "menu");
     if (!r.ok) {
@@ -586,7 +755,7 @@ function run() {
     } else {
       const items = r.items ?? [];
       if (items.length === 0) return closeMenu();
-      menu.append(el("div", "head", t("content.pickCard")));
+      menu.append(el("div", "head", t(kind === "card" ? "content.pickCard" : "content.pickAddress")));
       for (const it of items.slice(0, 8)) {
         const b = el("button", "item");
         b.append(el("div", "t", it.title || t("common.untitled")), el("div", "s", it.username || ""));
@@ -595,8 +764,8 @@ function run() {
           if (!e.isTrusted) return;
           closeMenu();
           // Through the background: Stripe-style forms keep number, expiry and CVV in separate iframes.
-          const res = await send<{ ok: boolean; error?: string }>({ type: "fill-card", id: it.id }).catch(() => null);
-          if (res && !res.ok && res.error === "no_card_field") hint(t("content.hintNoCardField"));
+          const res = await send<{ ok: boolean; error?: string }>({ type: kind === "card" ? "fill-card" : "fill-address", id: it.id }).catch(() => null);
+          if (res && !res.ok && res.error === "no_card_field") hint(t(kind === "card" ? "content.hintNoCardField" : "content.hintNoAddressField"));
         });
         menu.append(b);
       }
@@ -607,7 +776,7 @@ function run() {
   }
 
   function isLoginField(t: EventTarget | null): t is HTMLInputElement {
-    if (!(t instanceof HTMLInputElement) || !visible(t) || isCardField(t)) return false;
+    if (!(t instanceof HTMLInputElement) || !visible(t) || isCardField(t) || isAddrField(t)) return false;
     if (t.type === "password" || isOtpField(t)) return true;
     if (!isTextLike(t)) return false;
     return passwordFields(t.form ?? document).some((pw) => usernameFor(pw) === t) || looksLikeUsername(t) || isOtpField(t);
@@ -617,6 +786,7 @@ function run() {
     "focusin",
     (e) => {
       if (isCardField(e.target)) openCardMenu(e.target as CardBox);
+      else if (isAddrField(e.target)) openCardMenu(e.target as Element, "address");
       else if (isLoginField(e.target)) openMenu(e.target);
     },
     true,
@@ -627,6 +797,8 @@ function run() {
       if (e.composedPath().includes(host)) return;
       if (isCardField(e.target)) {
         if (menuFor !== e.target) openCardMenu(e.target as CardBox);
+      } else if (isAddrField(e.target)) {
+        if (menuFor !== e.target) openCardMenu(e.target as Element, "address");
       } else if (isLoginField(e.target)) {
         if (menuFor !== e.target) openMenu(e.target);
       } else closeMenu();
@@ -674,8 +846,18 @@ function run() {
     lastCardSig = sig;
     if (sig) send({ type: "card-seen" }).catch(() => {});
   }
+  let addrReported = false;
+  /** An address form is on screen: the popup lists identities first. Reported once per page. */
+  function reportAddr() {
+    if (addrReported) return;
+    if (streetBoxes().some((b) => cardShown(b as CardBox) && isAddrField(b))) {
+      addrReported = true;
+      send({ type: "addr-seen" }).catch(() => {});
+    }
+  }
   function reportLogin() {
     reportCard();
+    reportAddr();
     const sig = loginSignature();
     if (!sig || sig === lastSig) return; // only when the set of login fields changes
     lastSig = sig;
@@ -1224,6 +1406,15 @@ function run() {
         // Every frame with card boxes on screen answers (Stripe-style forms: one iframe per field).
         if ([...cardBoxes().values()].flat().some(cardShown)) send({ type: "card-here", id: msg.id, probe: msg.probe }).catch(() => {});
         break;
+      case "addr-probe":
+        if ([...document.querySelectorAll("input, select, textarea")].some((b) => visible(b as HTMLElement) && isAddrField(b)))
+          send({ type: "addr-here", id: msg.id, probe: msg.probe }).catch(() => {});
+        break;
+      case "do-addr-fill": {
+        const focused = isAddrField(document.activeElement) ? (document.activeElement as Element) : undefined;
+        if (fillAddress(msg.address, focused) > 0) hint(t("content.hintAddressFilled"));
+        break;
+      }
       case "do-card-fill": {
         const focused = isCardField(document.activeElement) ? (document.activeElement as CardBox) : undefined;
         const n = fillCard(msg.card, focused);

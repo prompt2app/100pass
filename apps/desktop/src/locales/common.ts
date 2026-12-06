@@ -17,7 +17,12 @@ const zh = {
   "common.field.id_number": "身份证号",
   "common.field.phone": "手机号",
   "common.field.email": "邮箱",
-  "common.field.address": "地址",
+  "common.field.address": "详细地址",
+  "common.field.country": "国家/地区",
+  "common.field.province": "省份",
+  "common.field.city": "城市",
+  "common.field.district": "区县",
+  "common.field.postal_code": "邮编",
 } as Record<string, string>;
 
 const en: Record<string, string> = {
@@ -37,7 +42,12 @@ const en: Record<string, string> = {
   "common.field.id_number": "ID number",
   "common.field.phone": "Phone",
   "common.field.email": "Email",
-  "common.field.address": "Address",
+  "common.field.address": "Street address",
+  "common.field.country": "Country / region",
+  "common.field.province": "State / province",
+  "common.field.city": "City",
+  "common.field.district": "District",
+  "common.field.postal_code": "Postal code",
 };
 
 const ja: Record<string, string> = {
@@ -57,7 +67,12 @@ const ja: Record<string, string> = {
   "common.field.id_number": "身分証番号",
   "common.field.phone": "電話番号",
   "common.field.email": "メールアドレス",
-  "common.field.address": "住所",
+  "common.field.address": "番地・建物名",
+  "common.field.country": "国・地域",
+  "common.field.province": "都道府県",
+  "common.field.city": "市区町村",
+  "common.field.district": "地区",
+  "common.field.postal_code": "郵便番号",
 };
 
 export default { zh, en, ja };
