@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu, AboutMetadata};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_autostart::ManagerExt as _;
@@ -223,6 +223,7 @@ fn set_settings(app: AppHandle, state: State<Shared>, value: settings::Settings)
     if lang_changed {
         vault_core::i18n::set_lang(settings::resolve_language(&language));
         refresh_tray_menu(&app);
+        refresh_app_menu(&app);
     }
     apply_tray_icon(&app, tray);
     if dock_changed {
@@ -791,6 +792,83 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     Menu::with_items(app, &[&open, &lock, &quit])
 }
 
+/// macOS top menu bar (100Pass / File / Edit / View / Window / Help), worded in the interface
+/// language. Tauri's built-in default menu is English only.
+#[cfg(target_os = "macos")]
+fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let name = app.package_info().name.clone();
+    let about = AboutMetadata {
+        name: Some(name.clone()),
+        version: Some(app.package_info().version.to_string()),
+        copyright: app.config().bundle.copyright.clone(),
+        ..Default::default()
+    };
+    let sep = || PredefinedMenuItem::separator(app);
+    let app_sub = Submenu::with_items(
+        app,
+        &name,
+        true,
+        &[
+            &PredefinedMenuItem::about(app, Some(&trf("关于 {n}", "About {n}", "{n} について", &[("n", &name)])), Some(about))?,
+            &sep()?,
+            &PredefinedMenuItem::services(app, Some(tr("服务", "Services", "サービス")))?,
+            &sep()?,
+            &PredefinedMenuItem::hide(app, Some(&trf("隐藏 {n}", "Hide {n}", "{n} を非表示", &[("n", &name)])))?,
+            &PredefinedMenuItem::hide_others(app, Some(tr("隐藏其他", "Hide Others", "ほかを非表示")))?,
+            &PredefinedMenuItem::show_all(app, Some(tr("全部显示", "Show All", "すべてを表示")))?,
+            &sep()?,
+            &PredefinedMenuItem::quit(app, Some(&trf("退出 {n}", "Quit {n}", "{n} を終了", &[("n", &name)])))?,
+        ],
+    )?;
+    let close = || PredefinedMenuItem::close_window(app, Some(tr("关闭窗口", "Close Window", "ウインドウを閉じる")));
+    let file = Submenu::with_items(app, tr("文件", "File", "ファイル"), true, &[&close()?])?;
+    let edit = Submenu::with_items(
+        app,
+        tr("编辑", "Edit", "編集"),
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, Some(tr("撤销", "Undo", "取り消す")))?,
+            &PredefinedMenuItem::redo(app, Some(tr("重做", "Redo", "やり直す")))?,
+            &sep()?,
+            &PredefinedMenuItem::cut(app, Some(tr("剪切", "Cut", "カット")))?,
+            &PredefinedMenuItem::copy(app, Some(tr("拷贝", "Copy", "コピー")))?,
+            &PredefinedMenuItem::paste(app, Some(tr("粘贴", "Paste", "ペースト")))?,
+            &PredefinedMenuItem::select_all(app, Some(tr("全选", "Select All", "すべてを選択")))?,
+        ],
+    )?;
+    let view = Submenu::with_items(
+        app,
+        tr("显示", "View", "表示"),
+        true,
+        &[&PredefinedMenuItem::fullscreen(app, Some(tr("进入全屏幕", "Enter Full Screen", "フルスクリーンにする")))?],
+    )?;
+    let window = Submenu::with_items(
+        app,
+        tr("窗口", "Window", "ウインドウ"),
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app, Some(tr("最小化", "Minimize", "しまう")))?,
+            &PredefinedMenuItem::maximize(app, Some(tr("缩放", "Zoom", "拡大/縮小")))?,
+            &sep()?,
+            &close()?,
+        ],
+    )?;
+    let help = Submenu::with_items(app, tr("帮助", "Help", "ヘルプ"), true, &[])?;
+    let _ = window.set_as_windows_menu_for_nsapp();
+    let _ = help.set_as_help_menu_for_nsapp();
+    Menu::with_items(app, &[&app_sub, &file, &edit, &view, &window, &help])
+}
+
+/// Set (or rebuild, after a language change) the macOS top menu bar.
+fn refresh_app_menu(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    if let Ok(menu) = app_menu(app) {
+        let _ = app.set_menu(menu);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
 /// Rebuild the tray menu after the interface language changes.
 fn refresh_tray_menu(app: &AppHandle) {
     if let (Some(tray), Ok(menu)) = (app.tray_by_id("main-tray"), tray_menu(app)) {
@@ -879,6 +957,7 @@ pub fn run() {
             bridge::spawn(app.handle().clone());
             std::thread::spawn(bridge::refresh_installed_manifests);
             setup_tray(app.handle())?;
+            refresh_app_menu(app.handle());
             let tray_on = app.state::<Shared>().lock().unwrap().settings.show_tray_icon;
             apply_tray_icon(app.handle(), tray_on);
             update::spawn(app.handle().clone());
