@@ -4,6 +4,7 @@
 
 import { siteOf as registrableSite } from "../utils/site";
 import { setDesktopLang } from "../utils/i18n";
+import { allowedOverride, extensionUpdateFrom, LEGACY_UPDATE_URL, offer, UPDATE_URL, type ExtUpdate } from "../utils/update";
 
 const HOST = "com.pass100.native";
 const PENDING_TTL_MS = 2 * 60 * 1000;
@@ -99,6 +100,66 @@ const siteOf = (url: string) => {
 /** The status reply carries the desktop app's language ("lang"); older apps send none, so the browser language is used. */
 async function rememberDesktopLang(r: Reply): Promise<void> {
   await setDesktopLang(r.ok ? r.lang : undefined);
+}
+
+// ----- new extension version -----
+// Once a day (and when the browser starts) read the official site's version file; the desktop app also
+// reports what it read (status reply). A newer, not skipped version shows a notice in the popup and a dot
+// on the toolbar icon. Store installs (manifest has update_url) are updated by the store: no reminder.
+const UPDATE_ALARM = "update-check";
+/** chrome.storage.local keys: what the site lists, what the desktop app lists, the skipped version. */
+const UPDATE_SITE_KEY = "updateFromSite";
+const UPDATE_DESKTOP_KEY = "updateFromDesktop";
+const UPDATE_SKIP_KEY = "updateSkipped";
+/** For testing only: another URL for the version file, e.g. http://127.0.0.1:8765/latest.json
+ *  (set from the service worker console: chrome.storage.local.set({ debugUpdateUrl: "..." })). */
+const UPDATE_URL_DEBUG_KEY = "debugUpdateUrl";
+const storeInstall = () => "update_url" in chrome.runtime.getManifest();
+
+async function fetchExtUpdate(url: string): Promise<ExtUpdate | null> {
+  try {
+    const r = await fetch(url, { cache: "no-store", credentials: "omit", redirect: "follow" });
+    return r.ok ? extensionUpdateFrom(await r.json()) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function checkExtUpdate(): Promise<void> {
+  if (storeInstall()) return;
+  const debug = allowedOverride((await chrome.storage.local.get(UPDATE_URL_DEBUG_KEY))[UPDATE_URL_DEBUG_KEY]);
+  const found = debug ? await fetchExtUpdate(debug) : (await fetchExtUpdate(UPDATE_URL)) ?? (await fetchExtUpdate(LEGACY_UPDATE_URL));
+  // Offline / file not there: keep what we knew.
+  if (found) await chrome.storage.local.set({ [UPDATE_SITE_KEY]: found });
+  await refreshUpdateBadge();
+}
+
+/** The version to offer in the popup, or null. */
+async function pendingExtUpdate(): Promise<ExtUpdate | null> {
+  if (storeInstall()) return null;
+  const v = await chrome.storage.local.get([UPDATE_SITE_KEY, UPDATE_DESKTOP_KEY, UPDATE_SKIP_KEY]);
+  return offer(chrome.runtime.getManifest().version, [v[UPDATE_SITE_KEY] as ExtUpdate, v[UPDATE_DESKTOP_KEY] as ExtUpdate], v[UPDATE_SKIP_KEY] as string);
+}
+
+async function refreshUpdateBadge(): Promise<void> {
+  const u = await pendingExtUpdate();
+  await chrome.action.setBadgeText({ text: u ? " " : "" }).catch(() => {});
+  if (u) await chrome.action.setBadgeBackgroundColor({ color: "#2f6fed" }).catch(() => {});
+}
+
+/** The desktop app's status reply lists the newest extension version it read from the site. */
+async function rememberDesktopUpdate(r: Reply): Promise<void> {
+  if (!r.ok || typeof r.latest_extension !== "string" || !r.latest_extension) return;
+  const download = typeof r.extension_download === "string" && r.extension_download.startsWith("https://") ? r.extension_download : undefined;
+  const u = extensionUpdateFrom({ parts: { extension: { version: r.latest_extension, download } } });
+  if (u) {
+    await chrome.storage.local.set({ [UPDATE_DESKTOP_KEY]: u });
+    await refreshUpdateBadge();
+  }
+}
+
+async function scheduleUpdateChecks(): Promise<void> {
+  if (!(await chrome.alarms.get(UPDATE_ALARM))) chrome.alarms.create(UPDATE_ALARM, { delayInMinutes: 1, periodInMinutes: 24 * 60 });
 }
 
 async function activeTab() {
@@ -226,7 +287,7 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
   const fromContent = sender.tab != null && sender.id === chrome.runtime.id && sender.url != null;
   const fromPopup = sender.tab == null && sender.id === chrome.runtime.id && (sender.url ?? "").startsWith(chrome.runtime.getURL(""));
   const frameUrl = sender.url ?? "";
-  const popupOnly = ["status", "show", "generate", "search", "copy", "find-tab", "fill-tab", "fill-card-tab", "fill-address-tab"];
+  const popupOnly = ["status", "ext-update", "ext-update-skip", "show", "generate", "search", "copy", "find-tab", "fill-tab", "fill-card-tab", "fill-address-tab"];
   if (popupOnly.includes(msg?.type) && !fromPopup && msg?.type !== "show") return { ok: false, error: "forbidden" };
   switch (msg?.type) {
     // ----- from content scripts (URL taken from the sender frame) -----
@@ -369,7 +430,18 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
     case "status": {
       const r = await native({ cmd: "status" }, 5000);
       await rememberDesktopLang(r);
+      await rememberDesktopUpdate(r);
       return r;
+    }
+    case "ext-update": {
+      const u = await pendingExtUpdate();
+      return u ? { ok: true, ...u, mine: chrome.runtime.getManifest().version } : { ok: false };
+    }
+    case "ext-update-skip": {
+      const u = await pendingExtUpdate();
+      if (u) await chrome.storage.local.set({ [UPDATE_SKIP_KEY]: u.version });
+      await refreshUpdateBadge();
+      return { ok: true };
     }
     case "show":
       return native({ cmd: "show" });
@@ -411,5 +483,12 @@ export default defineBackground(() => {
     handle(msg, sender).then(sendResponse);
     return true;
   });
+  chrome.alarms.onAlarm.addListener((a) => {
+    if (a.name === UPDATE_ALARM) void checkExtUpdate();
+  });
+  // Browser start and install / reload (a reloaded newer version clears the dot).
+  chrome.runtime.onStartup.addListener(() => void checkExtUpdate());
+  chrome.runtime.onInstalled.addListener(() => void checkExtUpdate());
+  void scheduleUpdateChecks();
   chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove([pendingKey(tabId), lastFillKey(tabId), cardPageKey(tabId), addrPageKey(tabId)]));
 });

@@ -834,23 +834,71 @@ code {
   white-space: nowrap;
 }
 
-/* New-version notice above the lock button. */
-.update-banner {
+/* New-version card above 设置 / 锁定. */
+.update-card {
   position: relative;
+  flex: none;
   margin-top: 10px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: var(--accent-2);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
   font-size: 12px;
   line-height: 1.5;
+  color: var(--text-2);
 }
-.update-banner b { color: var(--accent); font-size: 13px; }
-.update-banner ul { margin: 4px 0 8px; padding-left: 16px; color: var(--text-2); }
-.update-banner .x {
-  position: absolute; top: 4px; right: 6px; border: 0; background: none; color: var(--text-2);
-  font-size: 15px; padding: 0 4px; cursor: pointer;
+.update-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding-right: 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
 }
-.update-banner .primary { width: 100%; }
+.update-dot { width: 7px; height: 7px; margin-top: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+.update-notes { list-style: none; margin: 6px 0 0; padding: 0; }
+.update-notes li {
+  position: relative;
+  padding-left: 10px;
+  margin-top: 2px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.update-notes li::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 0.65em;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.update-card .update-download { width: 100%; margin-top: 9px; padding: 5px 9px; white-space: normal; }
+.update-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; margin-top: 6px; }
+.update-links button.link { font-size: 12px; padding: 0; }
+.update-links button.link:hover { background: none; text-decoration: underline; }
+.update-links button.link.muted { color: var(--text-2); }
+.update-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  padding: 0;
+  background: none;
+  color: var(--text-2);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.update-close:hover:not(:disabled) { background: var(--bg-3); }
 
 /* 粘贴识别: paste "街道：… / 城市：…" text into a card / identity. */
 .paste-parse { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }

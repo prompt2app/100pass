@@ -241,18 +241,46 @@ fn apply_tray_icon(app: &AppHandle, show: bool) {
     }
 }
 
-/// The last version info fetched from the official site, with this app's own version.
+/// The last version info fetched from the official site, with this app's own version, worded
+/// for the interface language and this platform.
 #[derive(Serialize)]
 struct UpdateState {
     current: &'static str,
-    latest: Option<update::Latest>,
+    /// Newest version on the site ("" before the first successful check).
+    latest: String,
     available: bool,
+    date: String,
+    /// Up to three points in the interface language (Chinese if missing).
+    notes: Vec<String>,
+    /// Installer for this OS / CPU, or the release page.
+    download_url: String,
+    /// Release page in the interface language.
+    page_url: String,
 }
 
 fn update_state(latest: Option<update::Latest>) -> UpdateState {
     let current = env!("CARGO_PKG_VERSION");
-    let available = latest.as_ref().is_some_and(|l| update::newer(&l.version, current));
-    UpdateState { current, latest, available }
+    let lang = vault_core::i18n::lang().code();
+    match latest {
+        Some(l) => UpdateState {
+            current,
+            available: update::newer(&l.version, current),
+            notes: l.notes_for(lang, 3),
+            download_url: l.download_for(update::platform(), lang),
+            page_url: l.page_for(lang),
+            date: l.date,
+            latest: l.version,
+        },
+        None => UpdateState {
+            current,
+            latest: String::new(),
+            available: false,
+            date: String::new(),
+            notes: Vec::new(),
+            download_url: update::DOWNLOAD_PAGE.into(),
+            page_url: update::DOWNLOAD_PAGE.into(),
+        },
+    }
 }
 
 #[tauri::command]
@@ -781,6 +809,13 @@ fn lock_vault(app: &AppHandle) {
 const MENU_OPEN: &str = "open";
 const MENU_LOCK: &str = "lock";
 const MENU_QUIT: &str = "quit";
+const MENU_CHECK_UPDATE: &str = "check-update";
+
+/// Menu 检查更新: bring the window up and let it check (it shows the result, also "up to date").
+fn menu_check_update(app: &AppHandle) {
+    show_main_window(app);
+    let _ = app.emit("update://check", ());
+}
 
 /// Menu-bar (macOS) / notification-area (Windows) icon. Closing the window only hides it;
 /// the icon is how the user brings it back or quits.
@@ -788,8 +823,9 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     use vault_core::i18n::tr;
     let open = MenuItem::with_id(app, MENU_OPEN, tr("打开 100Pass", "Open 100Pass", "100Pass を開く"), true, None::<&str>)?;
     let lock = MenuItem::with_id(app, MENU_LOCK, tr("立即锁定", "Lock Now", "今すぐロック"), true, None::<&str>)?;
+    let check = MenuItem::with_id(app, MENU_CHECK_UPDATE, tr("检查更新…", "Check for Updates…", "アップデートを確認…"), true, None::<&str>)?;
     let quit = MenuItem::with_id(app, MENU_QUIT, tr("退出", "Quit", "終了"), true, None::<&str>)?;
-    Menu::with_items(app, &[&open, &lock, &quit])
+    Menu::with_items(app, &[&open, &lock, &check, &quit])
 }
 
 /// macOS top menu bar (100Pass / File / Edit / View / Window / Help), worded in the interface
@@ -810,6 +846,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         &[
             &PredefinedMenuItem::about(app, Some(&trf("关于 {n}", "About {n}", "{n} について", &[("n", &name)])), Some(about))?,
+            &MenuItem::with_id(app, MENU_CHECK_UPDATE, tr("检查更新…", "Check for Updates…", "アップデートを確認…"), true, None::<&str>)?,
             &sep()?,
             &PredefinedMenuItem::services(app, Some(tr("服务", "Services", "サービス")))?,
             &sep()?,
@@ -883,9 +920,12 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         // macOS convention: a click opens the menu. Elsewhere a left click opens the window.
         .show_menu_on_left_click(cfg!(target_os = "macos"))
+        // Tauri hands this handler every menu event of the app, so it also serves the macOS top
+        // menu's 100Pass → 检查更新… (same ID).
         .on_menu_event(|app, event| match event.id.as_ref() {
             MENU_OPEN => show_main_window(app),
             MENU_LOCK => lock_vault(app),
+            MENU_CHECK_UPDATE => menu_check_update(app),
             MENU_QUIT => {
                 lock_vault(app);
                 app.exit(0);

@@ -65,13 +65,17 @@ button.big { padding: 7px 14px; font-size: 13px; }
 .gen-rules .field { display: flex; align-items: center; gap: 10px; }
 .gen-rules .field span { width: 76px; flex: none; color: #5b6370; font-size: 12px; }
 .gen-rules input:disabled { opacity: .5; }
-.update { background: #eef3fe; color: #2f6fed; font-size: 12px; padding: 6px 12px; display: flex; justify-content: space-between; gap: 8px; }
+.update { background: #eef3fe; font-size: 12px; padding: 8px 12px; }
 body:not(.wide) .update { margin: -10px -14px 10px; }
-.update a { color: #2f6fed; font-weight: 600; }
+.update .ut { color: #2f6fed; font-weight: 600; }
+.update .uh { color: #5b6370; margin-top: 2px; }
+.update .ua { display: flex; gap: 6px; margin-top: 6px; }
+.update .ua button { padding: 3px 10px; }
 
 @media (prefers-color-scheme: dark) {
   body { background: #1b1d21; color: #e6e8eb; } header, .bar, .list { border-color: #34383f; }
   input, button { background: #2d3137; border-color: #34383f; color: #e6e8eb; }
   .row:hover, .frow:hover, .icon-btn:hover { background: #262a30; } .fields, .frow + .frow { border-color: #34383f; }
+  .update { background: #253250; } .update .ut { color: #8fb0f5; } .update .uh { color: #9aa1ab; }
   .gen code, .av { background: #22252a; } .gen-rules { border-color: #34383f; } button.p.outline { background: transparent; }
 }

@@ -10,6 +10,7 @@
     "zip": "wxt zip",
     "zip:store": "STORE=1 wxt zip && mv .output/pass100-extension-$npm_package_version-chrome.zip .output/pass100-extension-$npm_package_version-chrome-store.zip && wxt build",
     "compile": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
     "postinstall": "wxt prepare"
   },
   "devDependencies": {

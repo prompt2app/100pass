@@ -419,5 +419,17 @@ export const fieldLabel: Record<string, string> = new Proxy({} as Record<string,
   },
 });
 
-export type Latest = { version: string; extension: string; notes: string[]; url: string };
-export type UpdateState = { current: string; latest: Latest | null; available: boolean };
+/** Newest release on the official site, worded for the interface language and this OS / CPU. */
+export type UpdateState = {
+  current: string;
+  /** "" before the first successful check. */
+  latest: string;
+  available: boolean;
+  date: string;
+  /** Up to three points. */
+  notes: string[];
+  /** Installer for this platform, or the release page. */
+  download_url: string;
+  /** Release page in the interface language. */
+  page_url: string;
+};

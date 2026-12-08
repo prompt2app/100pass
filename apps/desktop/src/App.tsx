@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ImportPanel } from "./ImportPanel";
-import { getLang, LANG_NAMES, LANGS, LOCALE, setLang, t, type Lang } from "./i18n";
+import { getLang, LANG_NAMES, LANGS, LOCALE, setLang, t, useLang, type Lang } from "./i18n";
 import {
   CardArt,
   IconCard,
@@ -38,7 +38,6 @@ import {
   ItemKind,
   ItemSummary,
   kindLabel,
-  Latest,
   ListFilter,
   PasswordOptions,
   Settings,
@@ -104,6 +103,14 @@ export default function App() {
       un.then((f) => f());
     };
   }, [refresh, toast.show]);
+
+  // Menu 检查更新… (macOS app menu, tray): check now and say what came out, also "up to date".
+  useEffect(() => {
+    const un = listen("update://check", () => void checkUpdateNow(toast.show));
+    return () => {
+      un.then((f) => f());
+    };
+  }, [toast.show]);
 
   if (!status) return null;
   let screen;
@@ -434,7 +441,7 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
             <span className="nav-label"><NavIcon name="trash" />{t("app.nav.trash")}</span>
           </button>
         </nav>
-        <UpdateBanner />
+        <UpdateCard />
         {/* Bottom row: 设置 and 锁定 side by side (both seldom used; settings at the bottom-left as usual). */}
         <div className="side-foot">
           <button className={`lock-btn${view.type === "settings" ? " active" : ""}`} onClick={() => go({ type: "settings" })}>
@@ -1488,25 +1495,78 @@ function CliSection({ toast }: { toast: Toast }) {
 
 const IS_MAC = navigator.userAgent.includes("Mac");
 
-/** Sidebar notice when the official site lists a newer version. Hidden for this version once closed. */
-function UpdateBanner() {
-  const [u, setU] = useState<Latest | null>(null);
+/** localStorage: the version the user skipped (跳过此版本). Key name kept from earlier versions. */
+const SKIP_UPDATE_KEY = "update-dismissed";
+/** Window event: the update state changed (manual check), the card should read it again. */
+const UPDATE_REFRESH = "pass100:update-refresh";
+/** Version closed with × in this run of the app (shown again after a restart). */
+let updateLater = "";
+
+/** Manual check (menu, settings): a newer version is shown even if it was skipped before. */
+async function checkUpdateNow(toast: Toast): Promise<UpdateState | null> {
+  try {
+    const r = await api.checkUpdate();
+    if (r.available) {
+      if (localStorage.getItem(SKIP_UPDATE_KEY) === r.latest) localStorage.removeItem(SKIP_UPDATE_KEY);
+      updateLater = "";
+      toast(t("app.toast.updateAvailable", { version: r.latest }));
+    } else {
+      toast(t("app.toast.upToDate", { version: r.current }));
+    }
+    window.dispatchEvent(new Event(UPDATE_REFRESH));
+    return r;
+  } catch (e) {
+    toast(errText(e), true);
+    return null;
+  }
+}
+
+/** Sidebar card when the official site lists a newer version: what changed, download for this
+ *  computer, release notes, skip this version. The Rust side checks 15 s after start, then every 12 h. */
+function UpdateCard() {
+  const lang = useLang();
+  const [u, setU] = useState<UpdateState | null>(null);
+  const [, redraw] = useState(0);
   useEffect(() => {
-    api.getUpdate().then((s) => s.available && setU(s.latest)).catch(() => undefined);
-    const un = listen<Latest>("update-available", (e) => setU(e.payload));
+    // Notes and links are worded for the interface language: read again when it changes.
+    const load = () => api.getUpdate().then(setU).catch(() => undefined);
+    load();
+    const un = listen("update-available", load);
+    window.addEventListener(UPDATE_REFRESH, load);
     return () => {
       un.then((f) => f());
+      window.removeEventListener(UPDATE_REFRESH, load);
     };
-  }, []);
-  if (!u || localStorage.getItem("update-dismissed") === u.version) return null;
+  }, [lang]);
+  if (!u?.available || updateLater === u.latest || localStorage.getItem(SKIP_UPDATE_KEY) === u.latest) return null;
+  const hide = (skip: boolean) => {
+    if (skip) localStorage.setItem(SKIP_UPDATE_KEY, u.latest);
+    else updateLater = u.latest;
+    redraw((n) => n + 1);
+  };
   return (
-    <div className="update-banner">
-      <button className="x" title={t("app.update.dismiss")} onClick={() => { localStorage.setItem("update-dismissed", u.version); setU(null); }}>
+    <div className="update-card" role="status">
+      <button className="update-close" title={t("app.update.later")} aria-label={t("app.update.later")} onClick={() => hide(false)}>
         ×
       </button>
-      <b>{t("app.update.newVersion", { version: u.version })}</b>
-      {u.notes.length > 0 && <ul>{u.notes.slice(0, 3).map((n) => <li key={n}>{n}</li>)}</ul>}
-      <button className="primary small" onClick={() => openUrl(u.url)}>{t("app.update.download")}</button>
+      <div className="update-title">
+        <span className="update-dot" aria-hidden="true" />
+        {t("app.update.available", { version: u.latest })}
+      </div>
+      {u.notes.length > 0 && (
+        <ul className="update-notes">
+          {u.notes.map((n, i) => (
+            <li key={i}>{n}</li>
+          ))}
+        </ul>
+      )}
+      <button className="primary small update-download" onClick={() => openUrl(u.download_url)}>
+        {t("app.update.downloadUpdate")}
+      </button>
+      <div className="update-links">
+        <button className="link" onClick={() => openUrl(u.page_url)}>{t("app.update.whatsNew")}</button>
+        <button className="link muted" onClick={() => hide(true)}>{t("app.update.skip")}</button>
+      </div>
     </div>
   );
 }
@@ -1531,16 +1591,9 @@ function UpdateSection({ toast }: { toast: Toast }) {
   };
   const checkNow = async () => {
     setBusy(true);
-    try {
-      const r = await api.checkUpdate();
-      setSt(r);
-      if (r.available && r.latest) localStorage.removeItem("update-dismissed");
-      toast(r.available && r.latest ? t("app.toast.updateAvailable", { version: r.latest.version }) : t("app.toast.upToDate"));
-    } catch (e) {
-      toast(errText(e), true);
-    } finally {
-      setBusy(false);
-    }
+    const r = await checkUpdateNow(toast);
+    if (r) setSt(r);
+    setBusy(false);
   };
   return (
     <section>
@@ -1551,8 +1604,8 @@ function UpdateSection({ toast }: { toast: Toast }) {
       </label>
       <div className="row">
         <button className="small" disabled={busy} onClick={checkNow}>{busy ? t("app.update.checking") : t("app.update.check")}</button>
-        {st?.available && st.latest && (
-          <button className="small primary" onClick={() => openUrl(st.latest!.url)}>{t("app.update.downloadVersion", { version: st.latest.version })}</button>
+        {st?.available && (
+          <button className="small primary" onClick={() => openUrl(st.download_url)}>{t("app.update.downloadVersion", { version: st.latest })}</button>
         )}
       </div>
       <p className="muted small-text">{t("app.update.note")}</p>

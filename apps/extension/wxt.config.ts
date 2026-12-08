@@ -15,7 +15,9 @@ export default defineConfig({
     name: "__MSG_extName__",
     description: "__MSG_extDescription__",
     version: "0.1.11",
-    permissions: ["nativeMessaging", "storage", "activeTab", "tabs"],
+    // "alarms": the once-a-day new-version check (no install prompt). Reading the version file on
+    // prompt2app.dev needs no extra host permission: the content script's <all_urls> already covers it.
+    permissions: ["nativeMessaging", "storage", "activeTab", "tabs", "alarms"],
     action: { default_title: "100Pass" },
     // Stores refuse a "key" and assign their own ID: `pnpm zip:store` builds without it.
     ...(process.env.STORE ? {} : { key: DEV_KEY }),

@@ -148,8 +148,10 @@ fn handle(app: &AppHandle, req: Request) -> Result<Value, String> {
     let mut s = state.lock().unwrap();
     if req.cmd == "status" {
         // The newest extension version the official site lists, so the popup can suggest updating.
-        let latest_extension = crate::update::latest().map(|l| l.extension).filter(|v| !v.is_empty());
-        return Ok(json!({"ok": true, "unlocked": s.vault.is_unlocked(), "initialized": s.vault.is_initialized(), "latest_extension": latest_extension, "lang": vault_core::i18n::lang().code()}));
+        let latest = crate::update::latest().map(|l| l.extension).filter(|e| !e.version.is_empty());
+        let latest_extension = latest.as_ref().map(|e| e.version.clone());
+        let extension_download = latest.map(|e| e.download).filter(|d| !d.is_empty());
+        return Ok(json!({"ok": true, "unlocked": s.vault.is_unlocked(), "initialized": s.vault.is_initialized(), "latest_extension": latest_extension, "extension_download": extension_download, "lang": vault_core::i18n::lang().code()}));
     }
     if !s.vault.is_unlocked() {
         if !s.vault.is_initialized() {

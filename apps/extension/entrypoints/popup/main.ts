@@ -237,35 +237,36 @@ function detailPane(it: Item, onSite: boolean) {
   return pane;
 }
 
-/** "0.1.10" > "0.1.9", numerically. */
-function newer(a: string, b: string) {
-  const x = a.split(".").map((n) => parseInt(n, 10) || 0);
-  const y = b.split(".").map((n) => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
-  return false;
-}
+type ExtUpdate = { ok: boolean; version?: string; download?: string; mine?: string };
 
-/** The desktop app learns the newest extension version from the official site; suggest updating. */
-function updateNotice(latest?: string | null) {
-  const mine = chrome.runtime.getManifest().version;
-  if (!latest || !newer(latest, mine)) return null;
-  return h(
-    "div",
-    { className: "update" },
-    t("popup.updateAvailable", { latest, mine }),
-    h("a", { href: "#", textContent: t("popup.download"), onclick: (e: Event) => { e.preventDefault(); chrome.tabs.create({ url: "https://prompt2app.dev/apps/100pass/" }).then(() => window.close()); } }),
+/** The site (or the desktop app) lists a newer extension: link to the zip, explain the reload, allow skipping. */
+function updateNotice(u: ExtUpdate) {
+  if (!u.ok || !u.version || !u.download?.startsWith("https://")) return null;
+  const box = h("div", { className: "update" });
+  box.append(
+    h("div", { className: "ut" }, t("popup.updateAvailable", { latest: u.version, mine: u.mine ?? "" })),
+    h("div", { className: "uh" }, t("popup.updateHow")),
+    h(
+      "div",
+      { className: "ua" },
+      h("button", { className: "p", textContent: t("popup.download"), onclick: () => chrome.tabs.create({ url: u.download! }).then(() => window.close()) }),
+      h("button", { textContent: t("popup.skip"), onclick: () => send({ type: "ext-update-skip" }).then(() => box.remove()) }),
+    ),
   );
+  return box;
 }
 
 async function render() {
-  const st = await send({ type: "status" });
+  const [st, upd] = await Promise.all([send({ type: "status" }), send({ type: "ext-update" }).catch(() => ({ ok: false }))]);
   // The background stores the desktop app's language before answering the status request.
   await loadLang();
   document.documentElement.lang = { zh: "zh-CN", en: "en", ja: "ja" }[getLang()];
   app.replaceChildren();
   document.body.classList.remove("wide");
-  const notice = st.ok ? updateNotice(st.latest_extension) : null;
+  // The status reply may have brought a newer version from the desktop app: ask again only then.
+  const notice = updateNotice(upd.ok || !st.latest_extension ? upd : await send({ type: "ext-update" }));
   if (!st.ok) {
+    if (notice) app.append(notice);
     stateEl.textContent = t("popup.notConnected");
     const notRunning = st.error === "app_not_running";
     app.append(
@@ -281,6 +282,7 @@ async function render() {
     return;
   }
   if (!st.initialized) {
+    if (notice) app.append(notice);
     stateEl.textContent = t("popup.notSetUp");
     app.append(h("p", { className: "msg" }, t("popup.createAccount")));
     return;
