@@ -159,6 +159,8 @@ async function rememberDesktopUpdate(r: Reply): Promise<void> {
 }
 
 async function scheduleUpdateChecks(): Promise<void> {
+  // Store builds have no "alarms" permission (see wxt.config.ts) and never check.
+  if (storeInstall() || !chrome.alarms) return;
   if (!(await chrome.alarms.get(UPDATE_ALARM))) chrome.alarms.create(UPDATE_ALARM, { delayInMinutes: 1, periodInMinutes: 24 * 60 });
 }
 
@@ -483,7 +485,7 @@ export default defineBackground(() => {
     handle(msg, sender).then(sendResponse);
     return true;
   });
-  chrome.alarms.onAlarm.addListener((a) => {
+  chrome.alarms?.onAlarm.addListener((a) => {
     if (a.name === UPDATE_ALARM) void checkExtUpdate();
   });
   // Browser start and install / reload (a reloaded newer version clears the dot).

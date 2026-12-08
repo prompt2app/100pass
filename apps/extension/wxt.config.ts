@@ -17,7 +17,8 @@ export default defineConfig({
     version: "0.1.12",
     // "alarms": the once-a-day new-version check (no install prompt). Reading the version file on
     // prompt2app.dev needs no extra host permission: the content script's <all_urls> already covers it.
-    permissions: ["nativeMessaging", "storage", "activeTab", "tabs", "alarms"],
+    // Store builds leave "alarms" out: the store updates them, so they never run the daily check.
+    permissions: ["nativeMessaging", "storage", "activeTab", "tabs", ...(process.env.STORE ? [] : ["alarms"])],
     action: { default_title: "100Pass" },
     // Stores refuse a "key" and assign their own ID: `pnpm zip:store` builds without it.
     ...(process.env.STORE ? {} : { key: DEV_KEY }),
