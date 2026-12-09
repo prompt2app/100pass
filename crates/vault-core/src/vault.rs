@@ -184,6 +184,26 @@ impl Vault {
         Ok(())
     }
 
+    /// Lock (forget the plaintext items) but hand the master key to the caller, who keeps it in
+    /// memory for a quick unlock (Touch ID / Windows Hello). `None` when it was not unlocked.
+    pub fn lock_keep_key(&mut self) -> Option<SecretKey> {
+        self.items.clear();
+        self.mk.take()
+    }
+
+    /// Unlock with a master key kept by [`Vault::lock_keep_key`], then decrypt all items.
+    pub fn unlock_with_key(&mut self, mk: SecretKey) -> Result<()> {
+        if self.meta.is_none() {
+            return Err(Error::NotInitialized);
+        }
+        self.mk = Some(mk);
+        if self.load_items().is_err() {
+            self.lock();
+            return Err(Error::WrongPassword);
+        }
+        Ok(())
+    }
+
     /// Forget all keys and plaintext.
     pub fn lock(&mut self) {
         self.mk = None;
@@ -704,6 +724,24 @@ mod tests {
             urls: vec![url.into()],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn quick_key_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut v = Vault::open(dir.path().join("v.db")).unwrap();
+        v.create_account("a@b.c", "correct horse", KdfParams::insecure_for_tests()).unwrap();
+        let id = v.create_item(login("GitHub", "scott", "pw1", "https://github.com")).unwrap().id;
+        let mk = v.lock_keep_key().expect("unlocked vault gives its key");
+        assert!(!v.is_unlocked());
+        assert!(matches!(v.get(&id), Err(Error::Locked)));
+        assert!(v.lock_keep_key().is_none());
+        v.unlock_with_key(mk).unwrap();
+        assert_eq!(v.get(&id).unwrap().data.password, "pw1");
+        // A key from somewhere else must not open it.
+        v.lock();
+        assert!(matches!(v.unlock_with_key(SecretKey::random()), Err(Error::WrongPassword)));
+        assert!(!v.is_unlocked());
     }
 
     #[test]
