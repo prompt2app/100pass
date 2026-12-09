@@ -38,6 +38,9 @@ pub struct Settings {
     pub check_updates: bool,
     /// Interface language: "auto" (follow the system), "zh", "en" or "ja".
     pub language: String,
+    /// Touch ID / Windows Hello unlock. The master key then stays in memory while locked (never
+    /// on disk), so it only works until the app quits.
+    pub biometric_unlock: bool,
 }
 
 impl Default for Settings {
@@ -51,6 +54,7 @@ impl Default for Settings {
             show_tray_icon: true,
             check_updates: true,
             language: "auto".into(),
+            biometric_unlock: true,
         }
     }
 }
@@ -104,6 +108,16 @@ mod tests {
     }
 
     #[test]
+    fn old_settings_file_defaults_biometric_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = Settings::path_in(dir.path());
+        std::fs::write(&path, r#"{"auto_lock_minutes": 5, "lock_on_sleep": true}"#).unwrap();
+        let s = Settings::load(&path);
+        assert_eq!(s.auto_lock_minutes, 5);
+        assert!(s.biometric_unlock, "files written before fingerprint unlock existed turn it on");
+    }
+
+    #[test]
     fn saved_choices_survive_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let path = Settings::path_in(dir.path());
@@ -116,6 +130,7 @@ mod tests {
             show_tray_icon: false,
             check_updates: false,
             language: "ja".into(),
+            biometric_unlock: false,
         };
         chosen.save(&path).unwrap();
         // Simulate a restart: a fresh load from disk.

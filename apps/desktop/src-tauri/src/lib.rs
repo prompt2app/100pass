@@ -1,6 +1,7 @@
 //! Desktop app backend. All keys and plaintext stay in this Rust process; the web UI
 //! only receives what it needs to display, through the commands below.
 
+mod biometric;
 mod bridge;
 mod cli;
 mod favicon;
@@ -42,6 +43,47 @@ pub(crate) struct AppState {
     pending_saves: Vec<bridge::PendingSave>,
     /// The user allowed the command-line tool; cleared on lock.
     cli_grant: Option<cli::Grant>,
+    /// Master key kept while locked, for Touch ID / Windows Hello. Memory only, wiped on drop;
+    /// gone when the app quits, so the first unlock after a start always needs the master password.
+    quick_key: Option<vault_core::crypto::SecretKey>,
+}
+
+impl AppState {
+    fn new(vault: Vault, settings: settings::Settings, settings_path: PathBuf) -> Self {
+        AppState {
+            vault,
+            account_key: None,
+            last_activity: Instant::now(),
+            settings,
+            settings_path,
+            pending_saves: Vec::new(),
+            cli_grant: None,
+            quick_key: None,
+        }
+    }
+
+    /// Every lock goes through here. `keep_quick_key`: the lock may keep the master key in memory
+    /// for a fingerprint unlock (only when the setting is on); quitting passes false.
+    pub(crate) fn lock_now(&mut self, keep_quick_key: bool) {
+        if keep_quick_key && self.settings.biometric_unlock {
+            if let Some(mk) = self.vault.lock_keep_key() {
+                self.quick_key = Some(mk);
+            }
+        } else {
+            self.vault.lock();
+            self.quick_key = None;
+        }
+        self.cli_grant = None;
+    }
+
+    /// Takes new (already validated and saved) preferences. Turning fingerprint unlock off
+    /// forgets the kept key at once.
+    fn apply_settings(&mut self, value: settings::Settings) {
+        if !value.biometric_unlock {
+            self.quick_key = None;
+        }
+        self.settings = value;
+    }
 }
 
 pub(crate) type Shared = Mutex<AppState>;
@@ -178,9 +220,7 @@ fn unlock(state: State<Shared>, password: String, account_key: Option<String>) -
 
 #[tauri::command]
 fn lock(state: State<Shared>) {
-    let mut s = state.lock().unwrap();
-    s.vault.lock();
-    s.cli_grant = None;
+    state.lock().unwrap().lock_now(biometric::available());
 }
 
 /// The language the interface should use ("zh" | "en" | "ja"), with "auto" already resolved
@@ -218,7 +258,7 @@ fn set_settings(app: AppHandle, state: State<Shared>, value: settings::Settings)
     let dock_changed = s.settings.show_dock_icon != dock;
     let tray = value.show_tray_icon;
     let language = value.language.clone();
-    s.settings = value;
+    s.apply_settings(value);
     drop(s);
     if lang_changed {
         vault_core::i18n::set_lang(settings::resolve_language(&language));
@@ -755,8 +795,7 @@ fn spawn_auto_lock(app: AppHandle) {
                 idle_limit > 0 && s.last_activity.elapsed() > Duration::from_secs(idle_limit * 60);
             let sleep_or_screen = s.settings.lock_on_sleep && (slept || platform::screen_locked());
             if idle || sleep_or_screen {
-                s.vault.lock();
-                s.cli_grant = None;
+                s.lock_now(biometric::available());
                 drop(s);
                 let _ = app.emit("vault-locked", ());
             }
@@ -794,14 +833,14 @@ fn activate_app(app: &AppHandle) {
     }
 }
 
-/// Locks the vault and tells the UI. No-op when already locked.
-fn lock_vault(app: &AppHandle) {
+/// Locks the vault and tells the UI. `quitting`: also forget the key kept for fingerprint unlock.
+fn lock_vault(app: &AppHandle, quitting: bool) {
     let state = app.state::<Shared>();
     let mut s = state.lock().unwrap();
-    if s.vault.is_unlocked() {
-        s.vault.lock();
-        s.cli_grant = None;
-        drop(s);
+    let was_unlocked = s.vault.is_unlocked();
+    s.lock_now(!quitting && biometric::available());
+    drop(s);
+    if was_unlocked {
         let _ = app.emit("vault-locked", ());
     }
 }
@@ -924,10 +963,10 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         // menu's 100Pass → 检查更新… (same ID).
         .on_menu_event(|app, event| match event.id.as_ref() {
             MENU_OPEN => show_main_window(app),
-            MENU_LOCK => lock_vault(app),
+            MENU_LOCK => lock_vault(app, false),
             MENU_CHECK_UPDATE => menu_check_update(app),
             MENU_QUIT => {
-                lock_vault(app);
+                lock_vault(app, true);
                 app.exit(0);
             }
             _ => {}
@@ -967,7 +1006,7 @@ pub fn run() {
                 let app = window.app_handle();
                 let lock_on_close = app.state::<Shared>().lock().unwrap().settings.lock_on_close;
                 if lock_on_close {
-                    lock_vault(app);
+                    lock_vault(app, false);
                 }
                 let _ = window.hide();
                 // Something (a system dialog, the WebView) can turn the app back into a regular
@@ -984,15 +1023,7 @@ pub fn run() {
             let settings = settings::Settings::load(&settings_path);
             vault_core::i18n::set_lang(settings::resolve_language(&settings.language));
             apply_dock_icon(app.handle(), settings.show_dock_icon);
-            app.manage::<Shared>(Mutex::new(AppState {
-                vault,
-                account_key: None,
-                last_activity: Instant::now(),
-                settings,
-                settings_path,
-                pending_saves: Vec::new(),
-                cli_grant: None,
-            }));
+            app.manage::<Shared>(Mutex::new(AppState::new(vault, settings, settings_path)));
             spawn_auto_lock(app.handle().clone());
             bridge::spawn(app.handle().clone());
             std::thread::spawn(bridge::refresh_installed_manifests);
@@ -1064,7 +1095,57 @@ pub fn run() {
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show_main_window(app),
         // Quit (⌘Q, menu, tray): never leave the vault unlocked after the process ends.
-        RunEvent::Exit => lock_vault(app),
+        RunEvent::Exit => lock_vault(app, true),
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unlocked_state(dir: &std::path::Path) -> AppState {
+        let mut vault = Vault::open(dir.join("v.db")).unwrap();
+        vault.create_account("a@b.c", "correct horse", KdfParams { m_kib: 64, t: 1, p: 1 }).unwrap();
+        AppState::new(vault, settings::Settings::default(), settings::Settings::path_in(dir))
+    }
+
+    #[test]
+    fn lock_keeps_quick_key_when_enabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = unlocked_state(dir.path());
+        s.lock_now(true);
+        assert!(!s.vault.is_unlocked());
+        assert!(s.quick_key.is_some());
+        // Locking again while locked keeps the key it already has.
+        s.lock_now(true);
+        assert!(s.quick_key.is_some());
+        s.vault.unlock_with_key(s.quick_key.clone().unwrap()).unwrap();
+        assert!(s.vault.is_unlocked());
+    }
+
+    #[test]
+    fn disabling_setting_clears_quick_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = unlocked_state(dir.path());
+        s.lock_now(true);
+        assert!(s.quick_key.is_some());
+        s.apply_settings(settings::Settings { biometric_unlock: false, ..settings::Settings::default() });
+        assert!(s.quick_key.is_none(), "turning the switch off forgets the kept key at once");
+        let dir2 = tempfile::tempdir().unwrap();
+        let mut s = unlocked_state(dir2.path());
+        s.apply_settings(settings::Settings { biometric_unlock: false, ..settings::Settings::default() });
+        s.lock_now(true);
+        assert!(s.quick_key.is_none(), "switch off: locking keeps nothing");
+    }
+
+    #[test]
+    fn quick_key_only_after_successful_unlock() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = unlocked_state(dir.path());
+        s.lock_now(false);
+        assert!(s.quick_key.is_none(), "a lock that must not keep the key (quit) drops it");
+        s.lock_now(true);
+        assert!(s.quick_key.is_none(), "nothing to keep while locked without a key");
+    }
 }
