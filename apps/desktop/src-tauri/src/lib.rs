@@ -147,6 +147,12 @@ struct Status {
     /// The account key is in the OS keychain, so the user only needs the master password.
     has_account_key: bool,
     auto_lock_minutes: u64,
+    /// This computer has Touch ID / Windows Hello set up.
+    biometric_available: bool,
+    /// "touch_id" | "windows_hello" | "" — which wording the UI uses.
+    biometric_kind: &'static str,
+    /// A master key is kept in memory and the setting is on: the lock screen offers the fingerprint.
+    quick_unlock_ready: bool,
 }
 
 #[tauri::command]
@@ -158,6 +164,7 @@ fn status(state: State<Shared>) -> Status {
         if s.account_key.is_none() { s.vault.account().map(|m| m.account_id.clone()) } else { None }
     };
     let loaded = need_key.and_then(|id| load_account_key(&id));
+    let biometric_available = biometric::available();
     let mut s = state.lock().unwrap();
     if s.account_key.is_none() && loaded.is_some() {
         s.account_key = loaded;
@@ -170,6 +177,9 @@ fn status(state: State<Shared>) -> Status {
         account_id: meta.map(|m| m.account_id.clone()).unwrap_or_default(),
         has_account_key: s.account_key.is_some(),
         auto_lock_minutes: s.settings.auto_lock_minutes,
+        biometric_available,
+        biometric_kind: biometric::kind(),
+        quick_unlock_ready: s.quick_key.is_some() && s.settings.biometric_unlock && biometric_available,
     }
 }
 
@@ -205,6 +215,12 @@ fn unlock(state: State<Shared>, password: String, account_key: Option<String>) -
         let _ = store_account_key(&ak);
     }
     s.account_key = Some(ak);
+    Ok(after_unlock(&mut s))
+}
+
+/// After any unlock: refresh the idle timer and save the logins the browser queued while locked.
+/// Returns how many were saved.
+fn after_unlock(s: &mut AppState) -> usize {
     s.last_activity = Instant::now();
     let pending = std::mem::take(&mut s.pending_saves);
     let mut saved = 0;
@@ -215,7 +231,68 @@ fn unlock(state: State<Shared>, password: String, account_key: Option<String>) -
             }
         }
     }
-    Ok(saved)
+    saved
+}
+
+/// Touch ID / Windows Hello unlock with the master key kept in memory since the last lock.
+/// "cancelled" when the user dismissed the prompt (the UI shows nothing for it).
+#[tauri::command]
+async fn biometric_unlock(app: AppHandle) -> CmdResult<usize> {
+    {
+        let state = app.state::<Shared>();
+        let s = state.lock().unwrap();
+        if s.vault.is_unlocked() {
+            return Ok(0);
+        }
+        if s.quick_key.is_none() || !s.settings.biometric_unlock {
+            return Err(tr("请输入主密码", "Enter your master password.", "マスターパスワードを入力してください。").into());
+        }
+    }
+    let window = main_window_handle(&app);
+    let reason = tr("解锁 100Pass", "unlock 100Pass", "100Pass のロックを解除").to_string();
+    // Wait for the system prompt off the main thread and without the state lock.
+    let verdict = tauri::async_runtime::spawn_blocking(move || biometric::verify(&reason, window))
+        .await
+        .map_err(|e| e.to_string())?;
+    match verdict {
+        Ok(()) => {}
+        Err(biometric::VerifyError::Cancelled) => return Err("cancelled".into()),
+        Err(biometric::VerifyError::Unavailable) => {
+            return Err(tr("指纹识别现在不可用，请输入主密码", "Fingerprint unlock is not available right now. Enter your master password.", "指紋認証は現在使用できません。マスターパスワードを入力してください。").into())
+        }
+        Err(biometric::VerifyError::Failed) => {
+            return Err(tr("没有验证通过，请再试一次或输入主密码", "Verification failed. Try again or enter your master password.", "認証できませんでした。もう一度試すか、マスターパスワードを入力してください。").into())
+        }
+        Err(biometric::VerifyError::Other(e)) => return Err(e),
+    }
+    let state = app.state::<Shared>();
+    let mut s = state.lock().unwrap();
+    // Unlocked with the master password meanwhile: nothing more to do.
+    if s.vault.is_unlocked() {
+        return Ok(0);
+    }
+    let mk = s
+        .quick_key
+        .clone()
+        .ok_or(tr("请输入主密码", "Enter your master password.", "マスターパスワードを入力してください。"))?;
+    if let Err(e) = s.vault.unlock_with_key(mk) {
+        s.quick_key = None;
+        return Err(msg(e));
+    }
+    Ok(after_unlock(&mut s))
+}
+
+/// The main window's HWND for anchoring the Windows Hello prompt; None elsewhere.
+fn main_window_handle(app: &AppHandle) -> Option<isize> {
+    #[cfg(windows)]
+    {
+        app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        None
+    }
 }
 
 #[tauri::command]
@@ -1046,6 +1123,7 @@ pub fn run() {
             status,
             create_account,
             unlock,
+            biometric_unlock,
             lock,
             get_settings,
             set_settings,

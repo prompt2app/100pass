@@ -38,6 +38,9 @@ sys-locale = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_StationsAndDesktops"] }
+# Windows Hello check for fingerprint unlock (biometric.rs).
+windows = { version = "0.62", features = ["Security_Credentials_UI", "Win32_System_WinRT", "Win32_Foundation", "Foundation"] }
+windows-future = "0.3"
 
 [dev-dependencies]
 tempfile = "3"
@@ -46,3 +49,7 @@ tempfile = "3"
 # Bring the app to the front when the window is shown (menu-bar-only mode does not do it by itself).
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication"] }
+# Touch ID check for fingerprint unlock (biometric.rs).
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAError"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+block2 = "0.6"
