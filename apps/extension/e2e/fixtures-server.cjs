@@ -268,6 +268,24 @@ btn.addEventListener("click", async function () {
 <div style="position:absolute;left:-9999px;top:0"><input name="user"><input type="password" name="pw"><button>登录</button></div>
 <button id="openlm" onclick="document.getElementById('lm').style.opacity='1'">打开登录</button>`
     ),
+  // An ordinary JeecgBoot-style query form (no password box anywhere). Focusing its text boxes must never open the
+  // menu. #login-acu (autocomplete=username, no password box) is the positive control and comes last in the test.
+  "/query-form": () =>
+    page(
+      "query-form",
+      `<h3>流程管理</h3>
+<form onsubmit="return false" style="display:flex;gap:12px;align-items:center">
+  <label>流程名称:<input id="flow-name" name="name" placeholder="请输入流程名称"></label>
+  <label>流程编码:<input id="flow-code" name="processCode" placeholder="请输入流程编码"></label>
+  <label>用户名:<input id="user-q" name="userName" placeholder="请输入用户名"></label>
+  <label>关键词:<input id="kw" name="keyword" placeholder="关键词"></label>
+  <label>搜索:<input id="q-search" type="search" name="q" placeholder="搜索"></label>
+  <button type="button">查询</button><button type="button">重置</button>
+</form>
+<textarea placeholder="备注" style="width:300px;height:60px"></textarea>
+<h3>账号</h3>
+<input id="login-acu" name="x1" autocomplete="username" placeholder="账号">`
+    ),
   "/done": () => page("done", "<p>submitted</p>"),
 
   // ----- bastion host (jump.bastion.localhost): password step, then a 2FA step in the same page -----

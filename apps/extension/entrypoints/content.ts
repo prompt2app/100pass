@@ -84,8 +84,8 @@ function run() {
     return true;
   }
 
-  // Search, comment and subscribe boxes are not usernames.
-  const NOT_USER = /search|搜索|query|keyword|关键词|comment|评论|subscribe|订阅|newsletter/i;
+  // Search, filter, comment and subscribe boxes are not usernames (nor do they open the menu on focus).
+  const NOT_USER = /search|搜索|query|keyword|关键词|查询|检索|筛选|过滤|filter|comment|评论|subscribe|订阅|newsletter/i;
   const STRONG_USER = /user|login|account|账号|帐号|用户名|邮箱|手机号|e-?mail/i;
   /**
    * A username box shown without a password box (step one of a two-step login). Stricter than
@@ -821,11 +821,23 @@ function run() {
     positionMenu(menu, field as HTMLInputElement);
   }
 
+  /**
+   * Does focusing this box open the 百密 menu? Only sign-in boxes: a password box, a 2FA box, a box marked
+   * autocomplete=username / current-password / new-password / one-time-code, a username box in a form that has
+   * a password box, or a username box with a log-in / next button beside it (two-step logins). Ordinary boxes
+   * (流程名称, 关键词, 查询条件 …) never do, even when their name contains "name" or "code". Search and
+   * subscribe boxes are excluded first.
+   */
   function isLoginField(t: EventTarget | null): t is HTMLInputElement {
     if (!(t instanceof HTMLInputElement) || !visible(t) || isCardField(t) || isAddrField(t)) return false;
-    if (t.type === "password" || isOtpField(t)) return true;
+    if (t.type === "password") return true;
+    if (t.readOnly || t.disabled || NOT_USER.test(attrs(t)) || t.closest("[role=search], search")) return false;
+    const ac = (t.autocomplete ?? "").toLowerCase();
+    if (["username", "current-password", "new-password", "one-time-code"].includes(ac)) return true;
+    // A 2FA box: its own hint says so, or it is one digit of a split code, or the page is talking about 2FA.
+    if (isOtpField(t) && (OTP_STRONG.test(hintText(t)) || digitGroup(t) != null || pageTalksOtp())) return true;
     if (!isTextLike(t)) return false;
-    return passwordFields(t.form ?? document).some((pw) => usernameFor(pw) === t) || looksLikeUsername(t) || isOtpField(t);
+    return passwordFields(t.form ?? document).some((pw) => usernameFor(pw) === t) || usernameStep(t);
   }
 
   document.addEventListener(

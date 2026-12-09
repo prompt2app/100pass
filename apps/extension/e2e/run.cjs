@@ -322,6 +322,23 @@ async function noLoginPage(env) {
   await page.close();
 }
 
+// 35. An ordinary query form (流程名称 / 流程编码 / 用户名 query / 关键词 / type=search) never opens the menu on focus;
+//     only a box the page marks as a login (autocomplete=username) does.
+async function queryFormNoMenu(env) {
+  const page = await env.context.newPage();
+  await page.goto(`${env.base}/query-form`);
+  await page.bringToFront();
+  const top = page.mainFrame();
+  for (const [sel, label] of [["#flow-name", "流程名称"], ["#flow-code", "流程编码"], ["#user-q", "用户名查询"], ["#kw", "关键词"], ["#q-search", "type=search"]]) {
+    await page.click(sel);
+    await new Promise((r) => setTimeout(r, 700));
+    check(`query-form: no menu on ${label}`, (await menuCount(top)) === 0, `items=${await menuCount(top)}`);
+  }
+  await page.click("#login-acu");
+  check("query-form: autocomplete=username box still opens the menu", await waitMenu(top));
+  await page.close();
+}
+
 // 13. two matches: best item on the card, the rest behind 其他账号 ▾.
 async function cardOthers(env) {
   const page = await env.context.newPage();
@@ -890,7 +907,7 @@ async function cardNotOnLogin(env) {
   await page.close();
 }
 
-const ALL = { cardBilling, cardAddressSection, cardAddressSectionFrames, addressCn, addressEnPopup, addressNotFeedback, cardMenu, cardFloating, cardCn, cardCvvHints, cardFramesPopup, cardNotOnLogin, bastionCard, bastionMenu, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveDivButton, saveOnLeave, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
+const ALL = { queryFormNoMenu, cardBilling, cardAddressSection, cardAddressSectionFrames, addressCn, addressEnPopup, addressNotFeedback, cardMenu, cardFloating, cardCn, cardCvvHints, cardFramesPopup, cardNotOnLogin, bastionCard, bastionMenu, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveDivButton, saveOnLeave, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
 const OPTIONAL = { csdnReal };
 
 (async () => {
