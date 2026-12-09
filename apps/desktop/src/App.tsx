@@ -2034,6 +2034,11 @@ function SettingsView({ status, toast, onImported }: { status: Status; toast: To
           {status.email && ` · ${status.email}`}
           <br />
           {t("app.about.note")}
+          <br />
+          {t("app.about.madeWith")}{" "}
+          <a href={t("app.about.builderUrl")} onClick={(e) => { e.preventDefault(); openUrl(t("app.about.builderUrl")); }}>
+            {t("app.about.tryIt")}
+          </a>
         </p>
       </section>
     </div>
