@@ -11,6 +11,7 @@ import {
   IconCard,
   IconEye,
   IconEyeOff,
+  IconFingerprint,
   IconIdentity,
   IconKey,
   IconLock,
@@ -268,6 +269,8 @@ function UnlockScreen({ status, onUnlocked }: { status: Status; onUnlocked: (sav
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const quick = status.quick_unlock_ready;
+  const bioLabel = status.biometric_kind === "windows_hello" ? t("app.unlock.hello") : t("app.unlock.touchId");
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -282,12 +285,50 @@ function UnlockScreen({ status, onUnlocked }: { status: Status; onUnlocked: (sav
       setBusy(false);
     }
   };
+  // One system prompt at a time; `endedAt` stops the window's own focus coming back after the
+  // prompt closes from asking again (a cancel would otherwise loop).
+  const prompt = useRef({ busy: false, endedAt: 0 });
+  const done = useRef(onUnlocked);
+  done.current = onUnlocked;
+  const bio = useCallback(async () => {
+    if (prompt.current.busy) return;
+    prompt.current.busy = true;
+    setError("");
+    try {
+      done.current(await api.biometricUnlock());
+    } catch (err) {
+      const text = errText(err);
+      if (text !== "cancelled") setError(text);
+    } finally {
+      prompt.current = { busy: false, endedAt: Date.now() };
+    }
+  }, []);
+  // Ask only while the window is in front: it locks in the background too (idle, sleep), and the
+  // prompt must not pop up over whatever the user is doing. Coming back to the window asks again.
+  useEffect(() => {
+    if (!quick) return;
+    const maybeAsk = () => {
+      if (document.hasFocus() && Date.now() - prompt.current.endedAt > 2000) void bio();
+    };
+    maybeAsk();
+    window.addEventListener("focus", maybeAsk);
+    return () => window.removeEventListener("focus", maybeAsk);
+  }, [quick, bio]);
   return (
     <div className="center">
       <form className="card auth" onSubmit={submit}>
         <div className="lock-icon">🔒</div>
         <h1>{t("app.unlock.title")}</h1>
         {status.email && <p className="muted">{status.email}</p>}
+        {quick && (
+          <>
+            <button type="button" className="bio-btn" onClick={() => void bio()}>
+              <IconFingerprint size={22} />
+              {bioLabel}
+            </button>
+            <div className="muted small-text bio-or">{t("app.unlock.orPassword")}</div>
+          </>
+        )}
         {!status.has_account_key && (
           <label>
             {t("app.unlock.keyLabel")}
@@ -296,7 +337,7 @@ function UnlockScreen({ status, onUnlocked }: { status: Status; onUnlocked: (sav
         )}
         <label>
           {t("app.common.masterPassword")}
-          <input value={pw} onChange={(e) => setPw(e.target.value)} type="password" autoFocus />
+          <input value={pw} onChange={(e) => setPw(e.target.value)} type="password" autoFocus={!quick} />
         </label>
         <CapsLockHint />
         {error && <div className="error-text">{error}</div>}
@@ -1763,8 +1804,9 @@ function LanguageSection({ toast }: { toast: Toast }) {
   );
 }
 
-function AutoLockSection({ toast }: { toast: Toast }) {
+function AutoLockSection({ toast, status }: { toast: Toast; status: Status }) {
   const [prefs, setPrefs] = useState<Settings | null>(null);
+  const bioOk = status.biometric_available;
   useEffect(() => {
     api.getSettings().then(setPrefs).catch(() => undefined);
     // Load once; the error toast is not needed for a read that only shows defaults.
@@ -1812,6 +1854,16 @@ function AutoLockSection({ toast }: { toast: Toast }) {
       <p className="muted small-text">
         {t("app.autoLock.noteBrowser")}
       </p>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={bioOk && prefs.biometric_unlock}
+          disabled={!bioOk}
+          onChange={(e) => update({ biometric_unlock: e.target.checked })}
+        />
+        {status.biometric_kind === "windows_hello" ? t("app.bio.settingHello") : t("app.bio.settingTouchId")}
+      </label>
+      <p className="muted small-text">{bioOk ? t("app.bio.note") : t("app.bio.unavailable")}</p>
     </section>
   );
 }
@@ -1901,7 +1953,7 @@ function SettingsView({ status, toast, onImported }: { status: Status; toast: To
       </section>
 
       <StartupSection toast={toast} />
-      <AutoLockSection toast={toast} />
+      <AutoLockSection toast={toast} status={status} />
       <SiteIconSection toast={toast} />
 
       <section>

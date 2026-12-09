@@ -246,6 +246,18 @@ input::-webkit-caps-lock-indicator {
 .lock-icon {
   font-size: 34px;
 }
+.bio-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px;
+  font-size: 15px;
+}
+.bio-or {
+  text-align: center;
+  margin-top: -6px;
+}
 .account-key {
   font-family: "SF Mono", Menlo, Consolas, monospace;
   font-size: 16px;

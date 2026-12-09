@@ -108,6 +108,18 @@ export const IconLock = (p: IconProps) => (
   </Svg>
 );
 
+export const IconFingerprint = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M6.5 6.2A8 8 0 0 1 20 12v1.5" />
+    <path d="M4 12a8 8 0 0 1 .9-3.7" />
+    <path d="M7.5 18.5A13 13 0 0 0 8.5 12a3.5 3.5 0 0 1 7 0v1" />
+    <path d="M12 12v1.5a17 17 0 0 1-2 7.5" />
+    <path d="M15.5 16.5a20 20 0 0 1-1.3 4" />
+    <path d="M4.5 16.5a11 11 0 0 0 .5-2.5" />
+    <path d="M19.6 16.8a24 24 0 0 1-.6 2.7" />
+  </Svg>
+);
+
 export const IconEye = (p: IconProps) => (
   <Svg {...p}>
     <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />

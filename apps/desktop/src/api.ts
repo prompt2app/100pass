@@ -53,6 +53,12 @@ export interface Status {
   account_id: string;
   has_account_key: boolean;
   auto_lock_minutes: number;
+  /** This computer has Touch ID / Windows Hello set up. */
+  biometric_available: boolean;
+  /** "touch_id" | "windows_hello" | "" */
+  biometric_kind: string;
+  /** The lock screen can offer the fingerprint (a key is kept in memory and the setting is on). */
+  quick_unlock_ready: boolean;
 }
 
 export interface ListFilter {
@@ -141,12 +147,16 @@ export interface Settings {
   check_updates: boolean;
   /** "auto" (follow the system) | "zh" | "en" | "ja" */
   language: string;
+  /** Touch ID / Windows Hello unlock (works until the app quits). */
+  biometric_unlock: boolean;
 }
 
 export const api = {
   status: () => invoke<Status>("status"),
   createAccount: (email: string, password: string) => invoke<string>("create_account", { email, password }),
   unlock: (password: string, accountKey?: string) => invoke<number>("unlock", { password, accountKey: accountKey || null }),
+  /** Rejects with "cancelled" when the user dismissed the system prompt. */
+  biometricUnlock: () => invoke<number>("biometric_unlock"),
   lock: () => invoke<void>("lock"),
   getSettings: () => invoke<Settings>("get_settings"),
   /** Language in use, with "auto" resolved: "zh" | "en" | "ja". */
