@@ -1,6 +1,7 @@
 // Popup, laid out like 1Password's: search on top, item list on the left (this site's logins first,
 // then everything), the selected item on the right. Secrets never reach the popup: copying is done by
-// the desktop app, and filling goes straight from the desktop app to the page.
+// the desktop app, and filling goes straight from the desktop app to the page. The one exception is the
+// eye on a hidden value: clicking it asks the desktop app for that one value to show it here.
 
 import { t, loadLang, watchLang, getLang } from "../../utils/i18n";
 
@@ -162,7 +163,47 @@ function generatorPane() {
   );
 }
 
+const MASK = "••••••••••";
+const svg = (paths: string) =>
+  `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const EYE_SVG = svg('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>');
+const EYE_OFF_SVG = svg(
+  '<path d="M9.9 5.7A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.4"/><path d="M6.6 6.6C4 8.3 2.5 12 2.5 12S6 18.5 12 18.5a9.4 9.4 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M3 3l18 18"/>',
+);
+
 const COPY_LABEL = { username: "fields.username", password: "fields.password", card_number: "fields.cardNumber", card_cvv: "fields.cvv" } as const;
+
+type DetailField = { key: string; name: string; secret: boolean; value: string };
+
+/** A hidden value (password, PIN ...): masked until the eye is clicked; then the desktop app sends it for this item only. */
+function secretRow(id: string, label: string, field: string, onCopy: () => void, showLabel: string, hideLabel: string) {
+  const text = h("div", { className: "fv mono" }, MASK);
+  const eye = h("button", { className: "eye" });
+  let shown = false;
+  const setEye = () => {
+    const l = shown ? hideLabel : showLabel;
+    eye.title = l;
+    eye.setAttribute("aria-label", l);
+    eye.innerHTML = shown ? EYE_OFF_SVG : EYE_SVG;
+  };
+  setEye();
+  eye.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    if (shown) {
+      shown = false;
+      text.textContent = MASK;
+      text.classList.remove("revealed");
+    } else {
+      const r = await send({ type: "reveal", id, field });
+      if (!r.ok || typeof r.password !== "string") return toast(t("popup.revealFailed"));
+      shown = true;
+      text.textContent = r.password;
+      text.classList.add("revealed");
+    }
+    setEye();
+  });
+  return h("div", { className: "frow", onclick: onCopy, title: t("popup.clickToCopy") }, h("div", { className: "fl" }, label), text, h("div", { className: "facts" }, eye, h("span", { className: "fc" }, t("common.copy"))));
+}
 
 function detailPane(it: Item, onSite: boolean) {
   const copy = (field: keyof typeof COPY_LABEL) => async () => {
@@ -221,9 +262,7 @@ function detailPane(it: Item, onSite: boolean) {
     );
   }
   if (!it.kind || it.kind === "login") {
-    rows.append(
-      h("div", { className: "frow", onclick: copy("password"), title: t("popup.clickToCopy") }, h("div", { className: "fl" }, t("fields.password")), h("div", { className: "fv mono" }, "••••••••••"), h("span", { className: "fc" }, t("common.copy"))),
-    );
+    rows.append(secretRow(it.id, t("fields.password"), "password", copy("password"), t("popup.showPassword"), t("popup.hidePassword")));
   }
 
   const pane = h("div", { className: "detail" }, h("div", { className: "dtop" }, ...top), h("div", { className: "dhead" }, avatar(it, true), h("h2", {}, it.title || t("common.untitled"))));
@@ -233,7 +272,32 @@ function detailPane(it: Item, onSite: boolean) {
   }
   if (it.kind === "card") pane.append(h("p", { className: "muted" }, t("popup.cardHint")));
   else if (it.kind === "identity") pane.append(h("p", { className: "muted" }, t("popup.addressHint")));
-  else if (it.kind && it.kind !== "login") pane.append(h("p", { className: "muted" }, t("popup.nonLoginHint")));
+  const hint = it.kind && !["login", "card", "identity"].includes(it.kind) ? h("p", { className: "muted" }, t("popup.nonLoginHint")) : null;
+  if (hint) pane.append(hint);
+  // Notes and custom fields come in a second call; a desktop app too old to send them leaves the pane as it is.
+  void send({ type: "detail", id: it.id }).then((d) => {
+    if (!d.ok) return;
+    const fields: DetailField[] = Array.isArray(d.fields) ? d.fields : [];
+    if (fields.length) {
+      const box = h("div", { className: "fields more" });
+      for (const f of fields) {
+        const copyField = async () => {
+          const r = await send({ type: "copy", id: it.id, field: f.key });
+          toast(r.ok ? t("popup.copiedText") : t("popup.copyFailed"));
+        };
+        box.append(
+          f.secret
+            ? secretRow(it.id, f.name, f.key, copyField, t("popup.showField"), t("popup.hideField"))
+            : h("div", { className: "frow", onclick: copyField, title: t("popup.clickToCopy") }, h("div", { className: "fl" }, f.name), h("div", { className: "fv" }, f.value), h("span", { className: "fc" }, t("common.copy"))),
+        );
+      }
+      pane.insertBefore(box, rows.isConnected ? rows.nextSibling : pane.querySelector(".site") ?? hint);
+    }
+    if (typeof d.notes === "string" && d.notes.trim()) {
+      pane.insertBefore(h("div", { className: "site notes" }, h("div", { className: "fl" }, t("popup.notes")), h("div", { className: "note-text" }, d.notes)), hint);
+    }
+    if (hint && (fields.length || (d.notes ?? "").trim())) hint.remove();
+  });
   return pane;
 }
 

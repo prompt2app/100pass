@@ -56,6 +56,14 @@ struct Request {
     options: Option<PasswordOptions>,
 }
 
+/// A custom field named by the popup as "field:<index>".
+fn custom_field<'a>(data: &'a vault_core::model::ItemData, key: &str) -> Result<&'a vault_core::model::Field, String> {
+    key.strip_prefix("field:")
+        .and_then(|i| i.parse::<usize>().ok())
+        .and_then(|i| data.fields.get(i))
+        .ok_or_else(|| "bad field".to_string())
+}
+
 /// A login waiting for the vault to unlock. The password is wiped from memory when dropped.
 #[derive(zeroize::ZeroizeOnDrop)]
 pub struct PendingSave {
@@ -273,11 +281,42 @@ fn handle(app: &AppHandle, req: Request) -> Result<Value, String> {
                 "totp" => totp::code_now(&item.data.totp).map_err(|e| e.to_string())?.code,
                 "card_number" => vault_core::model::card_fill(&item.data).number,
                 "card_cvv" => vault_core::model::card_fill(&item.data).cvv,
+                f if f.starts_with("field:") => custom_field(&item.data, f)?.value.clone(),
                 _ => return Err("bad field".into()),
             };
             drop(s);
             crate::copy_with_clear(app.clone(), text)?;
             Ok(json!({"ok": true}))
+        }
+        // Show a login's password in the popup (the user clicked the eye there). Only the popup may
+        // ask: the extension's background refuses this from content scripts.
+        "reveal" => {
+            let item = v.get(&req.id).map_err(|e| e.to_string())?;
+            let text = match req.field.as_str() {
+                "" | "password" => item.data.password.clone(),
+                f => custom_field(&item.data, f)?.value.clone(),
+            };
+            Ok(json!({"ok": true, "password": text}))
+        }
+        // More of an item for the popup's detail pane: notes and the custom fields of logins and
+        // secure notes. Hidden fields go without their value; the popup asks for it with "reveal".
+        "detail" => {
+            let item = v.get(&req.id).map_err(|e| e.to_string())?;
+            let custom = matches!(item.data.kind, vault_core::model::ItemKind::Login | vault_core::model::ItemKind::Note);
+            let fields: Vec<Value> = if custom {
+                item.data
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| !f.value.is_empty())
+                    .map(|(i, f)| {
+                        json!({"key": format!("field:{i}"), "name": f.name, "secret": f.secret, "value": if f.secret { "" } else { f.value.as_str() }})
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            Ok(json!({"ok": true, "notes": item.data.notes, "fields": fields}))
         }
         // Would saving these credentials create, update, or change nothing?
         "check_save" => {

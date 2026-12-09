@@ -289,7 +289,7 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
   const fromContent = sender.tab != null && sender.id === chrome.runtime.id && sender.url != null;
   const fromPopup = sender.tab == null && sender.id === chrome.runtime.id && (sender.url ?? "").startsWith(chrome.runtime.getURL(""));
   const frameUrl = sender.url ?? "";
-  const popupOnly = ["status", "ext-update", "ext-update-skip", "show", "generate", "search", "copy", "find-tab", "fill-tab", "fill-card-tab", "fill-address-tab"];
+  const popupOnly = ["status", "ext-update", "ext-update-skip", "show", "generate", "search", "copy", "reveal", "detail", "find-tab", "fill-tab", "fill-card-tab", "fill-address-tab"];
   if (popupOnly.includes(msg?.type) && !fromPopup && msg?.type !== "show") return { ok: false, error: "forbidden" };
   switch (msg?.type) {
     // ----- from content scripts (URL taken from the sender frame) -----
@@ -453,6 +453,10 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
       return native({ cmd: "search", query: String(msg.query ?? "") });
     case "copy":
       return native({ cmd: "copy", id: String(msg.id), field: String(msg.field) });
+    case "reveal":
+      return native({ cmd: "reveal", id: String(msg.id), field: String(msg.field ?? "") });
+    case "detail":
+      return native({ cmd: "detail", id: String(msg.id) });
     case "find-tab": {
       const tab = await activeTab();
       if (!tab?.url) return { ok: true, items: [] };
