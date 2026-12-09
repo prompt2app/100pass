@@ -33,6 +33,36 @@ fn map_hello(result: i32) -> Result<(), VerifyError> {
     }
 }
 
+static CAPABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The last known answer of [`available`]. Locks and `status` read this instead of asking the
+/// system: on Windows the system check waits on an async call, which must not run on the UI
+/// thread or while the app state is locked, and a brief "busy" answer must not drop the key.
+pub fn capable() -> bool {
+    CAPABLE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn store_capable(v: bool) {
+    CAPABLE.store(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Re-checks [`available`] on its own thread and updates [`capable`].
+pub fn refresh_capable() {
+    std::thread::spawn(|| store_capable(available()));
+}
+
+/// Is the set of enrolled fingerprints the same as when the master password was last entered?
+/// macOS: compares LocalAuthentication's domain state, so a finger added later (by someone who
+/// knows the Mac login password but not the master password) cannot open the vault.
+/// Windows Hello has no such marker; it always passes there.
+pub fn enrollment_unchanged(at_password_unlock: Option<&[u8]>, now: Option<&[u8]>) -> bool {
+    if cfg!(target_os = "macos") {
+        matches!((at_password_unlock, now), (Some(a), Some(b)) if a == b)
+    } else {
+        true
+    }
+}
+
 /// "touch_id", "windows_hello", or "" where there is none; the UI picks its wording from it.
 pub fn kind() -> &'static str {
     if cfg!(target_os = "macos") {
@@ -58,7 +88,23 @@ mod imp {
         unsafe { LAContext::new().canEvaluatePolicy_error(POLICY).is_ok() }
     }
 
-    pub fn verify(reason: &str, _window: Option<isize>) -> Result<(), VerifyError> {
+    /// The enrolled-fingerprints marker of a context that has evaluated (or checked) the policy.
+    #[allow(deprecated)] // domainState needs macOS 15; this one works on every supported macOS.
+    fn domain_of(ctx: &LAContext) -> Option<Vec<u8>> {
+        // SAFETY: plain property read on a live context.
+        unsafe { ctx.evaluatedPolicyDomainState() }.map(|d| d.to_vec())
+    }
+
+    pub fn domain_state() -> Option<Vec<u8>> {
+        // SAFETY: a fresh context, used on this thread only.
+        unsafe {
+            let ctx = LAContext::new();
+            ctx.canEvaluatePolicy_error(POLICY).ok()?;
+            domain_of(&ctx)
+        }
+    }
+
+    pub fn verify(reason: &str, _window: Option<isize>) -> Result<Option<Vec<u8>>, VerifyError> {
         let (tx, rx) = std::sync::mpsc::channel();
         let reply = block2::RcBlock::new(move |ok: Bool, err: *mut NSError| {
             let r = if ok.as_bool() {
@@ -78,8 +124,9 @@ mod imp {
             ctx.setLocalizedFallbackTitle(Some(&NSString::from_str("")));
             ctx.evaluatePolicy_localizedReason_reply(POLICY, &NSString::from_str(reason), &reply);
             let r = rx.recv().unwrap_or(Err(VerifyError::Failed));
+            let domain = domain_of(&ctx);
             drop(ctx);
-            r
+            r.map(|()| domain)
         }
     }
 }
@@ -101,7 +148,11 @@ mod imp {
             .is_ok_and(|a| a == UserConsentVerifierAvailability::Available)
     }
 
-    pub fn verify(reason: &str, window: Option<isize>) -> Result<(), VerifyError> {
+    pub fn domain_state() -> Option<Vec<u8>> {
+        None
+    }
+
+    pub fn verify(reason: &str, window: Option<isize>) -> Result<Option<Vec<u8>>, VerifyError> {
         let other = |e: windows::core::Error| VerifyError::Other(e.message());
         let result = match window {
             // Tied to our window, so the Hello prompt comes up in front of it.
@@ -116,7 +167,7 @@ mod imp {
                 .and_then(|op| op.join())
                 .map_err(other)?,
         };
-        map_hello(result.0)
+        map_hello(result.0).map(|()| None)
     }
 }
 
@@ -126,7 +177,10 @@ mod imp {
     pub fn available() -> bool {
         false
     }
-    pub fn verify(_reason: &str, _window: Option<isize>) -> Result<(), VerifyError> {
+    pub fn domain_state() -> Option<Vec<u8>> {
+        None
+    }
+    pub fn verify(_reason: &str, _window: Option<isize>) -> Result<Option<Vec<u8>>, VerifyError> {
         Err(VerifyError::Unavailable)
     }
 }
@@ -136,15 +190,38 @@ pub fn available() -> bool {
     imp::available()
 }
 
+/// The enrolled-fingerprints marker now (macOS), to compare against later; None elsewhere.
+pub fn domain_state() -> Option<Vec<u8>> {
+    imp::domain_state()
+}
+
 /// Asks the system to verify the user; blocks until they are done. Call it off the main thread
 /// and without holding the app state lock. `window`: the main window's HWND (Windows only).
-pub fn verify(reason: &str, window: Option<isize>) -> Result<(), VerifyError> {
+/// On success returns the enrolled-fingerprints marker seen by this check (macOS).
+pub fn verify(reason: &str, window: Option<isize>) -> Result<Option<Vec<u8>>, VerifyError> {
     imp::verify(reason, window)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capable_is_the_last_stored_answer() {
+        store_capable(true);
+        assert!(capable());
+        store_capable(false);
+        assert!(!capable());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn new_fingerprint_set_is_not_trusted_on_macos() {
+        assert!(enrollment_unchanged(Some(b"abc"), Some(b"abc")));
+        assert!(!enrollment_unchanged(Some(b"abc"), Some(b"abd")), "a finger was added or removed");
+        assert!(!enrollment_unchanged(None, Some(b"abc")), "no baseline from the password unlock");
+        assert!(!enrollment_unchanged(Some(b"abc"), None));
+    }
 
     #[test]
     fn la_error_codes_map_to_outcomes() {

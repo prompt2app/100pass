@@ -46,6 +46,9 @@ pub(crate) struct AppState {
     /// Master key kept while locked, for Touch ID / Windows Hello. Memory only, wiped on drop;
     /// gone when the app quits, so the first unlock after a start always needs the master password.
     quick_key: Option<vault_core::crypto::SecretKey>,
+    /// Enrolled-fingerprints marker taken at the last master-password unlock (macOS); a fingerprint
+    /// unlock is refused when it changed since.
+    bio_domain: Option<Vec<u8>>,
 }
 
 impl AppState {
@@ -59,6 +62,7 @@ impl AppState {
             pending_saves: Vec::new(),
             cli_grant: None,
             quick_key: None,
+            bio_domain: None,
         }
     }
 
@@ -164,7 +168,9 @@ fn status(state: State<Shared>) -> Status {
         if s.account_key.is_none() { s.vault.account().map(|m| m.account_id.clone()) } else { None }
     };
     let loaded = need_key.and_then(|id| load_account_key(&id));
-    let biometric_available = biometric::available();
+    let biometric_available = biometric::capable();
+    // Fingerprints may have been set up since; refresh for the next status / lock.
+    biometric::refresh_capable();
     let mut s = state.lock().unwrap();
     if s.account_key.is_none() && loaded.is_some() {
         s.account_key = loaded;
@@ -201,6 +207,8 @@ fn create_account(state: State<Shared>, email: String, password: String) -> CmdR
 /// Unlocks, then saves any logins the browser queued while locked. Returns how many were saved.
 #[tauri::command]
 fn unlock(state: State<Shared>, password: String, account_key: Option<String>) -> CmdResult<usize> {
+    // Read before taking the state lock (a quick local call on macOS, None elsewhere).
+    let bio_domain = biometric::domain_state();
     let mut s = state.lock().unwrap();
     let ak = match account_key.filter(|k| !k.trim().is_empty()) {
         Some(text) => AccountKey::parse(&text).map_err(msg)?,
@@ -215,6 +223,7 @@ fn unlock(state: State<Shared>, password: String, account_key: Option<String>) -
         let _ = store_account_key(&ak);
     }
     s.account_key = Some(ak);
+    s.bio_domain = bio_domain;
     Ok(after_unlock(&mut s))
 }
 
@@ -254,8 +263,8 @@ async fn biometric_unlock(app: AppHandle) -> CmdResult<usize> {
     let verdict = tauri::async_runtime::spawn_blocking(move || biometric::verify(&reason, window))
         .await
         .map_err(|e| e.to_string())?;
-    match verdict {
-        Ok(()) => {}
+    let domain_now = match verdict {
+        Ok(d) => d,
         Err(biometric::VerifyError::Cancelled) => return Err("cancelled".into()),
         Err(biometric::VerifyError::Unavailable) => {
             return Err(tr("指纹识别现在不可用，请输入主密码", "Fingerprint unlock is not available right now. Enter your master password.", "指紋認証は現在使用できません。マスターパスワードを入力してください。").into())
@@ -264,9 +273,14 @@ async fn biometric_unlock(app: AppHandle) -> CmdResult<usize> {
             return Err(tr("没有验证通过，请再试一次或输入主密码", "Verification failed. Try again or enter your master password.", "認証できませんでした。もう一度試すか、マスターパスワードを入力してください。").into())
         }
         Err(biometric::VerifyError::Other(e)) => return Err(e),
-    }
+    };
     let state = app.state::<Shared>();
     let mut s = state.lock().unwrap();
+    if !biometric::enrollment_unchanged(s.bio_domain.as_deref(), domain_now.as_deref()) {
+        // A finger was added or removed since the master password was entered: do not trust it.
+        s.quick_key = None;
+        return Err(tr("指纹设置有变化，请输入主密码", "Your fingerprints have changed. Enter your master password.", "指紋の設定が変更されました。マスターパスワードを入力してください。").into());
+    }
     // Unlocked with the master password meanwhile: nothing more to do.
     if s.vault.is_unlocked() {
         return Ok(0);
@@ -297,7 +311,7 @@ fn main_window_handle(app: &AppHandle) -> Option<isize> {
 
 #[tauri::command]
 fn lock(state: State<Shared>) {
-    state.lock().unwrap().lock_now(biometric::available());
+    state.lock().unwrap().lock_now(biometric::capable());
 }
 
 /// The language the interface should use ("zh" | "en" | "ja"), with "auto" already resolved
@@ -872,7 +886,7 @@ fn spawn_auto_lock(app: AppHandle) {
                 idle_limit > 0 && s.last_activity.elapsed() > Duration::from_secs(idle_limit * 60);
             let sleep_or_screen = s.settings.lock_on_sleep && (slept || platform::screen_locked());
             if idle || sleep_or_screen {
-                s.lock_now(biometric::available());
+                s.lock_now(biometric::capable());
                 drop(s);
                 let _ = app.emit("vault-locked", ());
             }
@@ -915,7 +929,7 @@ fn lock_vault(app: &AppHandle, quitting: bool) {
     let state = app.state::<Shared>();
     let mut s = state.lock().unwrap();
     let was_unlocked = s.vault.is_unlocked();
-    s.lock_now(!quitting && biometric::available());
+    s.lock_now(!quitting && biometric::capable());
     drop(s);
     if was_unlocked {
         let _ = app.emit("vault-locked", ());
@@ -1101,6 +1115,7 @@ pub fn run() {
             vault_core::i18n::set_lang(settings::resolve_language(&settings.language));
             apply_dock_icon(app.handle(), settings.show_dock_icon);
             app.manage::<Shared>(Mutex::new(AppState::new(vault, settings, settings_path)));
+            biometric::refresh_capable();
             spawn_auto_lock(app.handle().clone());
             bridge::spawn(app.handle().clone());
             std::thread::spawn(bridge::refresh_installed_manifests);

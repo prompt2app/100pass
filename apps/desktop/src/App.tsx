@@ -303,14 +303,14 @@ function UnlockScreen({ status, onUnlocked }: { status: Status; onUnlocked: (sav
       prompt.current = { busy: false, endedAt: Date.now() };
     }
   }, []);
-  // Ask only while the window is in front: it locks in the background too (idle, sleep), and the
-  // prompt must not pop up over whatever the user is doing. Coming back to the window asks again.
+  // Ask when the user comes back to the window (from another app, the tray, the browser extension),
+  // not when the lock screen appears: it appears in the background (idle, sleep) and right after the
+  // user clicked "Lock" here, where an instant prompt (Windows Hello face) would undo the lock.
   useEffect(() => {
     if (!quick) return;
     const maybeAsk = () => {
       if (document.hasFocus() && Date.now() - prompt.current.endedAt > 2000) void bio();
     };
-    maybeAsk();
     window.addEventListener("focus", maybeAsk);
     return () => window.removeEventListener("focus", maybeAsk);
   }, [quick, bio]);
