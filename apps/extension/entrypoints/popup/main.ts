@@ -301,10 +301,17 @@ async function render() {
 
   const search = h("input", { placeholder: t("popup.searchPlaceholder"), autofocus: true, className: "search" });
   const genBtn = h("button", { className: "icon-btn", title: t("popup.generator"), textContent: "🔑" });
+  // Bring the desktop app to the front (to edit, add or look at items there).
+  const appBtn = h("button", { className: "icon-btn app-btn", title: t("popup.openApp") });
+  appBtn.setAttribute("aria-label", t("popup.openApp"));
+  appBtn.innerHTML =
+    '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M3 8h18"/><path d="M10 14l4-4"/><path d="M11 10h3v3"/><path d="M9 21h6"/></svg>';
+  appBtn.addEventListener("click", () => send({ type: "show" }).then(() => window.close()));
   const list = h("div", { className: "list" });
   const right = h("div", { className: "right" });
   if (notice) app.append(notice);
-  app.append(h("div", { className: "bar" }, search, genBtn), h("div", { className: "panes" }, list, right));
+  app.append(h("div", { className: "bar" }, search, genBtn, appBtn), h("div", { className: "panes" }, list, right));
 
   const site = await send({ type: "find-tab" });
   const siteItems: Item[] = site.ok ? site.items : [];

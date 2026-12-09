@@ -14,7 +14,7 @@ export default defineConfig({
     default_locale: "en",
     name: "__MSG_extName__",
     description: "__MSG_extDescription__",
-    version: "0.1.12",
+    version: "0.1.13",
     // "alarms": the once-a-day new-version check (no install prompt). Reading the version file on
     // prompt2app.dev needs no extra host permission: the content script's <all_urls> already covers it.
     // Store builds leave "alarms" out: the store updates them, so they never run the daily check.

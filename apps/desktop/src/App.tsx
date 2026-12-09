@@ -9,6 +9,8 @@ import { getLang, LANG_NAMES, LANGS, LOCALE, setLang, t, useLang, type Lang } fr
 import {
   CardArt,
   IconCard,
+  IconEye,
+  IconEyeOff,
   IconIdentity,
   IconKey,
   IconLock,
@@ -706,15 +708,23 @@ function CopyRow({
       <div className="field-actions">
         {extra}
         {secret && (
-          <button className="small" onClick={() => setShown(!shown)}>
-            {shown ? t("app.btn.hide") : t("app.btn.show")}
-          </button>
+          <RevealButton shown={shown} onClick={() => setShown(!shown)} />
         )}
         <button className="small" onClick={onCopy}>
           {t("app.btn.copy")}
         </button>
       </div>
     </div>
+  );
+}
+
+/** Show/hide toggle for a secret: an eye icon, with the word as tooltip and label. */
+function RevealButton({ shown, onClick }: { shown: boolean; onClick: () => void }) {
+  const label = shown ? t("app.btn.hide") : t("app.btn.show");
+  return (
+    <button type="button" className="small reveal" onClick={onClick} title={label} aria-label={label}>
+      {shown ? <IconEyeOff size={15} /> : <IconEye size={15} />}
+    </button>
   );
 }
 
@@ -1235,9 +1245,7 @@ function ItemEditor({
                 onChange={(e) => set("password", e.target.value)}
                 autoComplete="new-password"
               />
-              <button type="button" className="small" onClick={() => setShowPw(!showPw)}>
-                {showPw ? t("app.btn.hide") : t("app.btn.show")}
-              </button>
+              <RevealButton shown={showPw} onClick={() => setShowPw(!showPw)} />
               <button type="button" className="small" onClick={() => setGen(!gen)}>
                 {t("app.btn.generate")}
               </button>
@@ -1301,9 +1309,7 @@ function ItemEditor({
                 autoComplete="off"
               />
               {f.secret && (
-                <button type="button" className="small" onClick={() => toggleShown(f.name)}>
-                  {shown.has(f.name) ? t("app.btn.hide") : t("app.btn.show")}
-                </button>
+                <RevealButton shown={shown.has(f.name)} onClick={() => toggleShown(f.name)} />
               )}
               {f.name === "number" && cardBrandOf(f.value) && <span className="small-text muted">{cardBrandOf(f.value)}</span>}
             </div>

@@ -122,6 +122,12 @@ button.small,
   padding: 3px 9px;
   font-size: 12px;
 }
+button.small.reveal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 8px;
+}
 button.icon {
   width: 34px;
   padding: 6px 0;
