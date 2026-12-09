@@ -19,8 +19,8 @@ button.big { padding: 7px 14px; font-size: 13px; }
 .bar .search { flex: 1; padding: 8px 12px; border-radius: 8px; }
 .icon-btn { padding: 6px 9px; font-size: 15px; background: none; border-color: transparent; }
 .icon-btn:hover { background: #f1f3f6; }
-.app-btn { display: flex; align-items: center; color: #4e5969; }
-.app-btn svg { display: block; }
+.app-btn { display: flex; align-items: center; padding: 5px; }
+.app-btn img { display: block; border-radius: 6px; }
 .panes { display: flex; height: 440px; }
 .list { width: 250px; flex: none; overflow-y: auto; border-right: 1px solid #e2e5ea; padding: 6px; box-sizing: border-box; }
 .right { flex: 1; min-width: 0; overflow-y: auto; }
@@ -86,7 +86,7 @@ body:not(.wide) .update { margin: -10px -14px 10px; }
 @media (prefers-color-scheme: dark) {
   body { background: #1b1d21; color: #e6e8eb; } header, .bar, .list { border-color: #34383f; }
   input, button { background: #2d3137; border-color: #34383f; color: #e6e8eb; }
-  .row:hover, .frow:hover, .icon-btn:hover { background: #262a30; } .app-btn { color: #c9cdd4; } .eye:hover { background: #2a3550; color: #8fb0f5; } .fields, .frow + .frow { border-color: #34383f; }
+  .row:hover, .frow:hover, .icon-btn:hover { background: #262a30; } .eye:hover { background: #2a3550; color: #8fb0f5; } .fields, .frow + .frow { border-color: #34383f; }
   .update { background: #253250; } .update .ut { color: #8fb0f5; } .update .uh { color: #9aa1ab; }
   .gen code, .av { background: #22252a; } .gen-rules { border-color: #34383f; } button.p.outline { background: transparent; }
 }
