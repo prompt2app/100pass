@@ -331,6 +331,9 @@ async function render() {
   await loadLang();
   document.documentElement.lang = { zh: "zh-CN", en: "en", ja: "ja" }[getLang()];
   feedbackBtn.textContent = t("popup.feedback");
+  // One-line brand title: "100Pass 百密" in Chinese, "100Pass" otherwise.
+  document.querySelector("header b")!.textContent = t("common.brandName");
+  document.title = t("common.brandName");
   app.replaceChildren();
   document.body.classList.remove("wide");
   // The status reply may have brought a newer version from the desktop app: ask again only then.

@@ -728,7 +728,7 @@ function run() {
     const menu = el("div", "menu");
     if (!r.ok) {
       if (r.error !== "locked") return closeMenu(); // app not running / not connected: stay quiet in pages
-      menu.append(el("div", "head", "100Pass"));
+      menu.append(el("div", "head", t("common.brandName")));
       const b = el("button", "item");
       b.append(el("div", "t", t("common.lockedTitle")), el("div", "s", t("content.clickToUnlock")));
       b.addEventListener("click", (e) => {
@@ -789,7 +789,7 @@ function run() {
     const menu = el("div", "menu");
     if (!r.ok) {
       if (r.error !== "locked") return closeMenu();
-      menu.append(el("div", "head", "100Pass"));
+      menu.append(el("div", "head", t("common.brandName")));
       const b = el("button", "item");
       b.append(el("div", "t", t("common.lockedTitle")), el("div", "s", t("content.clickToUnlock")));
       b.addEventListener("click", (e) => {

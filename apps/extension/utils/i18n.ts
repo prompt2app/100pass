@@ -14,6 +14,7 @@ export const DESKTOP_LANG_KEY = "desktopLang";
 
 const zh = {
   "common.copy": "复制",
+  "common.brandName": "100Pass 百密",
   "common.untitled": "（无标题）",
   "common.unlock": "解锁",
   "common.lockedTitle": "100Pass 已锁定",
@@ -68,7 +69,7 @@ const zh = {
   "popup.openToUnlock": "打开 100Pass 解锁",
   "popup.openApp": "打开 100Pass",
   "popup.feedback": "反馈问题",
-  "feedback.title": "反馈问题 · 100Pass",
+  "feedback.title": "反馈问题 · 100Pass 百密",
   "popup.searchPlaceholder": "搜索 100Pass",
   "popup.groupThisSite": "当前网站",
   "popup.groupAll": "所有条目",
@@ -130,6 +131,7 @@ export type Key = keyof typeof zh;
 
 const en: Record<Key, string> = {
   "common.copy": "Copy",
+  "common.brandName": "100Pass",
   "common.untitled": "(Untitled)",
   "common.unlock": "Unlock",
   "common.lockedTitle": "100Pass is locked",
@@ -244,6 +246,7 @@ const en: Record<Key, string> = {
 
 const ja: Record<Key, string> = {
   "common.copy": "コピー",
+  "common.brandName": "100Pass",
   "common.untitled": "（無題）",
   "common.unlock": "ロック解除",
   "common.lockedTitle": "100Pass はロックされています",
