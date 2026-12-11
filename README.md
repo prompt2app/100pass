@@ -1,4 +1,4 @@
-# 百密 100pass
+# 100Pass 百密
 
 **中文** · [English](README.en.md) · [日本語](README.ja.md)
 
