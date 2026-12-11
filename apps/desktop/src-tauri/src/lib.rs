@@ -940,11 +940,18 @@ const MENU_OPEN: &str = "open";
 const MENU_LOCK: &str = "lock";
 const MENU_QUIT: &str = "quit";
 const MENU_CHECK_UPDATE: &str = "check-update";
+const MENU_FEEDBACK: &str = "feedback";
 
 /// Menu 检查更新: bring the window up and let it check (it shows the result, also "up to date").
 fn menu_check_update(app: &AppHandle) {
     show_main_window(app);
     let _ = app.emit("update://check", ());
+}
+
+/// Menu 反馈问题…: bring the window up and open the feedback dialog there (the front end does that).
+fn menu_feedback(app: &AppHandle) {
+    show_main_window(app);
+    let _ = app.emit("feedback://open", ());
 }
 
 /// Menu-bar (macOS) / notification-area (Windows) icon. Closing the window only hides it;
@@ -954,8 +961,9 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let open = MenuItem::with_id(app, MENU_OPEN, tr("打开 100Pass", "Open 100Pass", "100Pass を開く"), true, None::<&str>)?;
     let lock = MenuItem::with_id(app, MENU_LOCK, tr("立即锁定", "Lock Now", "今すぐロック"), true, None::<&str>)?;
     let check = MenuItem::with_id(app, MENU_CHECK_UPDATE, tr("检查更新…", "Check for Updates…", "アップデートを確認…"), true, None::<&str>)?;
+    let feedback = MenuItem::with_id(app, MENU_FEEDBACK, tr("反馈问题…", "Send Feedback…", "フィードバックを送る…"), true, None::<&str>)?;
     let quit = MenuItem::with_id(app, MENU_QUIT, tr("退出", "Quit", "終了"), true, None::<&str>)?;
-    Menu::with_items(app, &[&open, &lock, &check, &quit])
+    Menu::with_items(app, &[&open, &lock, &check, &feedback, &quit])
 }
 
 /// macOS top menu bar (100Pass / File / Edit / View / Window / Help), worded in the interface
@@ -977,6 +985,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &PredefinedMenuItem::about(app, Some(&trf("关于 {n}", "About {n}", "{n} について", &[("n", &name)])), Some(about))?,
             &MenuItem::with_id(app, MENU_CHECK_UPDATE, tr("检查更新…", "Check for Updates…", "アップデートを確認…"), true, None::<&str>)?,
+            &MenuItem::with_id(app, MENU_FEEDBACK, tr("反馈问题…", "Send Feedback…", "フィードバックを送る…"), true, None::<&str>)?,
             &sep()?,
             &PredefinedMenuItem::services(app, Some(tr("服务", "Services", "サービス")))?,
             &sep()?,
@@ -1020,7 +1029,12 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &close()?,
         ],
     )?;
-    let help = Submenu::with_items(app, tr("帮助", "Help", "ヘルプ"), true, &[])?;
+    let help = Submenu::with_items(
+        app,
+        tr("帮助", "Help", "ヘルプ"),
+        true,
+        &[&MenuItem::with_id(app, MENU_FEEDBACK, tr("反馈问题…", "Send Feedback…", "フィードバックを送る…"), true, None::<&str>)?],
+    )?;
     let _ = window.set_as_windows_menu_for_nsapp();
     let _ = help.set_as_help_menu_for_nsapp();
     Menu::with_items(app, &[&app_sub, &file, &edit, &view, &window, &help])
@@ -1056,6 +1070,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             MENU_OPEN => show_main_window(app),
             MENU_LOCK => lock_vault(app, false),
             MENU_CHECK_UPDATE => menu_check_update(app),
+            MENU_FEEDBACK => menu_feedback(app),
             MENU_QUIT => {
                 lock_vault(app, true);
                 app.exit(0);

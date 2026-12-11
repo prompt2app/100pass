@@ -10,6 +10,11 @@ type Reply = { ok: boolean; error?: string; [k: string]: any };
 
 const app = document.getElementById("app")!;
 const stateEl = document.getElementById("state")!;
+// Footer link to the feedback page (a tab, not this popup: the popup closes when a file picker opens).
+const feedbackBtn = document.getElementById("feedback")!;
+feedbackBtn.addEventListener("click", () => {
+  chrome.tabs.create({ url: chrome.runtime.getURL("feedback.html") }).then(() => window.close());
+});
 const send = (msg: Record<string, unknown>) => chrome.runtime.sendMessage(msg) as Promise<Reply>;
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
@@ -325,6 +330,7 @@ async function render() {
   // The background stores the desktop app's language before answering the status request.
   await loadLang();
   document.documentElement.lang = { zh: "zh-CN", en: "en", ja: "ja" }[getLang()];
+  feedbackBtn.textContent = t("popup.feedback");
   app.replaceChildren();
   document.body.classList.remove("wide");
   // The status reply may have brought a newer version from the desktop app: ask again only then.

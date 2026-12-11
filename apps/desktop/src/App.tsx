@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ImportPanel } from "./ImportPanel";
+import { openFeedback } from "./feedback";
 import { getLang, LANG_NAMES, LANGS, LOCALE, setLang, t, useLang, type Lang } from "./i18n";
 import {
   CardArt,
@@ -114,6 +115,14 @@ export default function App() {
       un.then((f) => f());
     };
   }, [toast.show]);
+
+  // Menu 反馈问题… (macOS app menu and Help menu, tray): the feedback dialog.
+  useEffect(() => {
+    const un = listen("feedback://open", () => void openFeedback());
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
 
   if (!status) return null;
   let screen;
@@ -2040,6 +2049,7 @@ function SettingsView({ status, toast, onImported }: { status: Status; toast: To
             {t("app.about.tryIt")}
           </a>
         </p>
+        <button className="small" onClick={() => void openFeedback()}>{t("app.feedback.button")}</button>
       </section>
     </div>
   );

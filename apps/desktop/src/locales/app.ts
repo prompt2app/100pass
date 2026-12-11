@@ -273,6 +273,7 @@ const zh = {
   "app.about.tryIt": "去试试 →",
   "app.about.builderUrl": "https://prompt2app.dev/builder/?ref=100pass",
   "app.about.note": "数据用主密码和账户密钥加密，只存在本机。快捷键：⌘/Ctrl+F 搜索，⌘/Ctrl+N 新建，⌘/Ctrl+L 锁定。",
+  "app.feedback.button": "反馈问题",
 } as Record<string, string>;
 
 const en: Record<string, string> = {
@@ -531,6 +532,7 @@ const en: Record<string, string> = {
   "app.about.tryIt": "Try it →",
   "app.about.builderUrl": "https://prompt2app.dev/en/builder/?ref=100pass",
   "app.about.note": "Data is encrypted with your master password and Account Key, and stored only on this computer. Shortcuts: ⌘/Ctrl+F search, ⌘/Ctrl+N new item, ⌘/Ctrl+L lock.",
+  "app.feedback.button": "Send Feedback",
 };
 
 const ja: Record<string, string> = {
@@ -789,6 +791,7 @@ const ja: Record<string, string> = {
   "app.about.tryIt": "試してみる →",
   "app.about.builderUrl": "https://prompt2app.dev/ja/builder/?ref=100pass",
   "app.about.note": "データはマスターパスワードとアカウントキーで暗号化され、このコンピューターにのみ保存されます。ショートカット：⌘/Ctrl+F 検索、⌘/Ctrl+N 新規作成、⌘/Ctrl+L ロック。",
+  "app.feedback.button": "フィードバックを送る",
 };
 
 export default { zh, en, ja };
