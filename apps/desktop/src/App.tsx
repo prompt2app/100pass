@@ -2036,7 +2036,7 @@ function SettingsView({ status, toast, onImported }: { status: Status; toast: To
       <section>
         <h3>{t("app.about.title")}</h3>
         <p className="muted">
-          100Pass {appVersion} · {t("app.about.author")}{" "}
+          {t("app.about.name")} {appVersion} · {t("app.about.author")}{" "}
           <a href="https://prompt2app.dev" onClick={(e) => { e.preventDefault(); openUrl("https://prompt2app.dev"); }}>
             prompt2app
           </a>

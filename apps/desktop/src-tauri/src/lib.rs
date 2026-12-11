@@ -971,6 +971,7 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 #[cfg(target_os = "macos")]
 fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let name = app.package_info().name.clone();
+    let line = brand_line();
     let about = AboutMetadata {
         name: Some(name.clone()),
         version: Some(app.package_info().version.to_string()),
@@ -983,17 +984,17 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &name,
         true,
         &[
-            &PredefinedMenuItem::about(app, Some(&trf("关于 {n}", "About {n}", "{n} について", &[("n", &name)])), Some(about))?,
+            &PredefinedMenuItem::about(app, Some(&trf("关于 {n}", "About {n}", "{n} について", &[("n", line)])), Some(about))?,
             &MenuItem::with_id(app, MENU_CHECK_UPDATE, tr("检查更新…", "Check for Updates…", "アップデートを確認…"), true, None::<&str>)?,
             &MenuItem::with_id(app, MENU_FEEDBACK, tr("反馈问题…", "Send Feedback…", "フィードバックを送る…"), true, None::<&str>)?,
             &sep()?,
             &PredefinedMenuItem::services(app, Some(tr("服务", "Services", "サービス")))?,
             &sep()?,
-            &PredefinedMenuItem::hide(app, Some(&trf("隐藏 {n}", "Hide {n}", "{n} を非表示", &[("n", &name)])))?,
+            &PredefinedMenuItem::hide(app, Some(&trf("隐藏 {n}", "Hide {n}", "{n} を非表示", &[("n", line)])))?,
             &PredefinedMenuItem::hide_others(app, Some(tr("隐藏其他", "Hide Others", "ほかを非表示")))?,
             &PredefinedMenuItem::show_all(app, Some(tr("全部显示", "Show All", "すべてを表示")))?,
             &sep()?,
-            &PredefinedMenuItem::quit(app, Some(&trf("退出 {n}", "Quit {n}", "{n} を終了", &[("n", &name)])))?,
+            &PredefinedMenuItem::quit(app, Some(&trf("退出 {n}", "Quit {n}", "{n} を終了", &[("n", line)])))?,
         ],
     )?;
     let close = || PredefinedMenuItem::close_window(app, Some(tr("关闭窗口", "Close Window", "ウインドウを閉じる")));
@@ -1054,13 +1055,20 @@ fn refresh_app_menu(app: &AppHandle) {
 fn refresh_tray_menu(app: &AppHandle) {
     if let (Some(tray), Ok(menu)) = (app.tray_by_id("main-tray"), tray_menu(app)) {
         let _ = tray.set_menu(Some(menu));
+        let _ = tray.set_tooltip(Some(brand_line()));
     }
+}
+
+/// Product name for one-line titles (tray tooltip, app menu): "100Pass 百密" in Chinese, else "100Pass".
+fn brand_line() -> &'static str {
+    use vault_core::i18n::tr;
+    tr("100Pass 百密", "100Pass", "100Pass")
 }
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let menu = tray_menu(app)?;
     let builder = TrayIconBuilder::with_id("main-tray")
-        .tooltip("100Pass")
+        .tooltip(brand_line())
         .menu(&menu)
         // macOS convention: a click opens the menu. Elsewhere a left click opens the window.
         .show_menu_on_left_click(cfg!(target_os = "macos"))
