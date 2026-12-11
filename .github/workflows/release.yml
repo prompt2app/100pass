@@ -46,7 +46,7 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: "100Pass v__VERSION__"
           releaseDraft: true
-          prerelease: true
+          prerelease: false
 
   extension:
     runs-on: ubuntu-latest
