@@ -293,7 +293,11 @@ btn.addEventListener("click", async function () {
   "/bastion": (h) => {
     const q = new URLSearchParams(h.search);
     const split = q.get("split") === "1";
-    const otpBox = split
+    // ?phone=1: the 2FA box says only "手机令牌" (an authenticator app), next to a "手机验证码" (SMS) box.
+    const phone = q.get("phone") === "1";
+    const otpBox = phone
+      ? `<input id="otp" name="dyn" placeholder="手机令牌"><input id="sms" name="vc" placeholder="手机验证码">`
+      : split
       ? `<div id="digits">${[0, 1, 2, 3, 4, 5].map((k) => `<input class="d" id="d${k}" maxlength="1" inputmode="numeric" style="display:inline-block;width:28px">`).join("")}</div>`
       : `<label for="otp">MFA 动态口令</label><input type="password" id="otp" name="otp_code" placeholder="请输入 6 位动态口令" autocomplete="off">`;
     return page(

@@ -57,7 +57,11 @@ function run() {
   // A password-type box is a 2FA box only with a strong hint ("登录口令" / "verifyPassword" are passwords).
   const OTP_STRONG = /otp|totp|2fa|mfa|one.?time|验证码|动态码|动态口令|令牌|两步|二次|双因|多因|身份验证器|authenticator|校验码/i;
   // Codes that a TOTP secret can't produce: image captchas, SMS / e-mail codes, coupons, searches.
-  const NOT_OTP = /captcha|图形|图片|img|短信|sms|邮件|e-?mail|手机|phone|invite|邀请|promo|coupon|优惠|postal|邮编|search|搜索/i;
+  const NOT_OTP = /captcha|图形|图片|img|短信|sms|邮件|e-?mail|invite|邀请|promo|coupon|优惠|postal|邮编|search|搜索/i;
+  // "手机验证码" is an SMS code, but "手机令牌" / "phone token" is an authenticator app (TOTP).
+  const PHONE = /手机|phone/i;
+  const APP_TOKEN = /令牌|token|totp|authenticator|身份验证器|动态口令/i;
+  const notOtp = (t: string) => NOT_OTP.test(t) || (PHONE.test(t) && !APP_TOKEN.test(t));
   // Page text of a 2FA step, for unlabelled numeric boxes.
   const OTP_PAGE = /两步|二次验证|二次认证|双因|多因|mfa|2fa|otp|动态口令|动态码|身份验证器|authenticator|谷歌验证|令牌/i;
 
@@ -143,7 +147,7 @@ function run() {
     if (i.autocomplete === "one-time-code") return true;
     if (i.autocomplete === "current-password" || i.autocomplete === "new-password" || i.autocomplete === "username") return false;
     const t = hintText(i);
-    if (NOT_OTP.test(t)) return false;
+    if (notOtp(t)) return false;
     if (i.type === "password") return OTP_STRONG.test(t);
     if (OTP_HINT.test(t)) return true;
     if (digitGroup(i)) return true;

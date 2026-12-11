@@ -588,6 +588,22 @@ async function bastionMenu(env) {
   await page.close();
 }
 
+// 22b2. 2FA box labelled only "手机令牌" (a phone authenticator app): it is a TOTP box, while "手机验证码" (SMS) is not.
+async function bastionPhoneToken(env) {
+  const page = await env.context.newPage();
+  await page.goto(`${BASTION}?step=2&phone=1`);
+  const top = page.mainFrame();
+  await page.click("#sms");
+  await new Promise((r) => setTimeout(r, 800));
+  check("bastion-phone: no 验证码 menu on the 手机验证码 (SMS) box", !(await uiTexts(top, ".menu .head")).some((t) => t.includes("验证码")));
+  await page.click("#otp");
+  check("bastion-phone: menu opens on the 手机令牌 box", await waitMenu(top));
+  await clickMenuItem(top);
+  check("bastion-phone: TOTP filled", !!(await waitFor(async () => (await valueOf(top, "#otp")) === "613593", 3000)), `got ${await valueOf(top, "#otp")}`);
+  check("bastion-phone: SMS box untouched", (await valueOf(top, "#sms")) === "");
+  await page.close();
+}
+
 // 22c. password step: the menu on the username field has a 验证码 button for accounts with 2FA; the plain
 // item still fills username + password.
 async function bastionMenuChoice(env) {
@@ -907,7 +923,7 @@ async function cardNotOnLogin(env) {
   await page.close();
 }
 
-const ALL = { queryFormNoMenu, cardBilling, cardAddressSection, cardAddressSectionFrames, addressCn, addressEnPopup, addressNotFeedback, cardMenu, cardFloating, cardCn, cardCvvHints, cardFramesPopup, cardNotOnLogin, bastionCard, bastionMenu, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveDivButton, saveOnLeave, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
+const ALL = { queryFormNoMenu, cardBilling, cardAddressSection, cardAddressSectionFrames, addressCn, addressEnPopup, addressNotFeedback, cardMenu, cardFloating, cardCn, cardCvvHints, cardFramesPopup, cardNotOnLogin, bastionCard, bastionMenu, bastionPhoneToken, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveDivButton, saveOnLeave, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
 const OPTIONAL = { csdnReal };
 
 (async () => {
