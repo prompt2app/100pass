@@ -671,6 +671,7 @@ function run() {
     .link { border: 0; background: none; color: #2f6fed; font: inherit; cursor: pointer; padding: 4px 6px; border-radius: 6px; white-space: nowrap; }
     .link.login { font-weight: 600; font-size: 14px; padding: 5px 10px; }
     .toast { left: 50%; bottom: 24px; transform: translateX(-50%); background: #22252a; color: #fff; padding: 8px 14px; border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.25); white-space: nowrap; }
+    .toast.top { top: 12px; bottom: auto; white-space: normal; max-width: min(560px, calc(100vw - 32px)); line-height: 1.5; }
     .link:hover { background: #eef3fe; }
     .x { flex: none; border: 0; background: none; color: #86909c; font-size: 16px; line-height: 1; cursor: pointer; padding: 4px 6px; border-radius: 6px; }
     .x:hover { background: #f2f3f5; }
@@ -1163,12 +1164,12 @@ function run() {
     else send({ type: "hint", text }).catch(() => toast(text));
   }
 
-  function toast(text: string) {
+  function toast(text: string, ms = 3000, top = false) {
     root.querySelector(".toast")?.remove();
     mountHost();
-    const t = el("div", "toast", text);
+    const t = el("div", top ? "toast top" : "toast", text);
     root.append(t);
-    setTimeout(() => t.remove(), 3000);
+    setTimeout(() => t.remove(), ms);
   }
 
   // ---------- floating card (top frame only) ----------
@@ -1242,6 +1243,7 @@ function run() {
       if (!e.isTrusted) return;
       send({ type: "card-dismiss" });
       removeCard();
+      toast(t("content.mutedToast"), 5000, true);
     });
     c.append(x);
     card = c;
@@ -1438,6 +1440,7 @@ function run() {
       if (!e.isTrusted) return;
       send({ type: "save-dismiss" });
       bar.remove();
+      if (p.action === "create") toast(t("save.mutedToast"), 5000);
     });
     yes.addEventListener("click", async (e) => {
       if (!e.isTrusted) return;

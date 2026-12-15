@@ -364,6 +364,8 @@ async function cardDismiss(env) {
   await waitFor(async () => (await uiTexts(top, ".card .t")).length > 0, 6000);
   await uiClick(top, ".card .x", 0);
   check("card: ✕ removes the card", !!(await waitFor(async () => (await uiTexts(top, ".card .t")).length === 0, 2000)));
+  const tip = await waitFor(async () => (await uiTexts(top, ".toast")).join(""), 2000);
+  check("card: ✕ says the site won't be prompted again", String(tip).includes("不再弹登录卡片"), String(tip));
   await page.goto(`${env.base}/modal`);
   await page.bringToFront();
   await new Promise((r) => setTimeout(r, 2500));
@@ -404,7 +406,11 @@ async function saveNever(env) {
   const page = await tryLogin("never1@example.com");
   const bar = await waitFor(async () => (await uiTexts(page.mainFrame(), ".bar .t")).length > 0, 6000);
   check("save-never: save bar appears", !!bar);
-  if (bar) await uiClick(page.mainFrame(), ".bar .btn", 0);
+  if (bar) {
+    await uiClick(page.mainFrame(), ".bar .btn", 0);
+    const tip = await waitFor(async () => (await uiTexts(page.mainFrame(), ".toast")).join(""), 2000);
+    check("save-never: 不保存 says it won't ask again", String(tip).includes("不再询问保存密码"), String(tip));
+  }
   await page.close();
   const page2 = await tryLogin("never2@example.com");
   await new Promise((r) => setTimeout(r, 3000));
