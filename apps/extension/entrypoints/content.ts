@@ -1434,7 +1434,8 @@ function run() {
     const row = el("div", "row");
     const no = el("button", "btn", p.action === "update" ? t("save.noUpdate") : t("save.noSave"));
     const yes = el("button", "btn p", p.action === "update" ? t("save.update") : t("save.save"));
-    no.addEventListener("click", () => {
+    no.addEventListener("click", (e) => {
+      if (!e.isTrusted) return;
       send({ type: "save-dismiss" });
       bar.remove();
     });

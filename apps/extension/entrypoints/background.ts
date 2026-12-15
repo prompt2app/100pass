@@ -89,6 +89,25 @@ async function getPending(tabId: number): Promise<Pending | null> {
 
 const dismissKey = (tabId: number, site: string) => `dismissed:${tabId}:${site}`;
 
+// ----- sites the user turned prompts off for (✕ on the login card, 不保存 on the save prompt) -----
+// Kept in chrome.storage.local by host name (www. stripped), so other pages of the same site still prompt.
+// The popup shows a "prompts are off here" line with a button that turns them back on.
+type MuteKind = "login" | "save";
+const muteKey = (kind: MuteKind) => `mute:${kind}`;
+async function mutedHosts(kind: MuteKind): Promise<string[]> {
+  const v = (await chrome.storage.local.get(muteKey(kind)))[muteKey(kind)];
+  return Array.isArray(v) ? v.filter((h): h is string => typeof h === "string") : [];
+}
+async function isMuted(kind: MuteKind, host: string): Promise<boolean> {
+  return !!host && (await mutedHosts(kind)).includes(host);
+}
+async function setMuted(kind: MuteKind, host: string, on: boolean): Promise<void> {
+  if (!host) return;
+  const list = (await mutedHosts(kind)).filter((h) => h !== host);
+  if (on) list.push(host);
+  await chrome.storage.local.set({ [muteKey(kind)]: list });
+}
+
 const siteOf = (url: string) => {
   try {
     return new URL(url).hostname.replace(/^www\./, "");
@@ -180,6 +199,7 @@ async function offerCard(tabId: number, frameUrl: string, topUrl: string, otp: b
   if (now - (lastLookup.get(key) ?? 0) < LOOKUP_GAP_MS) return { ok: true, throttled: true };
   lastLookup.set(key, now);
 
+  if (await isMuted("login", siteOf(topUrl))) return { ok: true, muted: true };
   const site = registrableSite(topUrl);
   const dk = dismissKey(tabId, site);
   const dismissedAt = ((await chrome.storage.session.get(dk))[dk] as number | undefined) ?? 0;
@@ -289,7 +309,7 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
   const fromContent = sender.tab != null && sender.id === chrome.runtime.id && sender.url != null;
   const fromPopup = sender.tab == null && sender.id === chrome.runtime.id && (sender.url ?? "").startsWith(chrome.runtime.getURL(""));
   const frameUrl = sender.url ?? "";
-  const popupOnly = ["status", "ext-update", "ext-update-skip", "show", "generate", "search", "copy", "reveal", "detail", "find-tab", "fill-tab", "fill-card-tab", "fill-address-tab"];
+  const popupOnly = ["status", "ext-update", "ext-update-skip", "show", "generate", "search", "copy", "reveal", "detail", "find-tab", "fill-tab", "fill-card-tab", "fill-address-tab", "unmute-tab"];
   if (popupOnly.includes(msg?.type) && !fromPopup && msg?.type !== "show") return { ok: false, error: "forbidden" };
   switch (msg?.type) {
     // ----- from content scripts (URL taken from the sender frame) -----
@@ -301,6 +321,7 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
       return native({ cmd: "fill", id: String(msg.id), url: frameUrl });
     case "save-candidate": {
       if (!fromContent || !msg.password) return { ok: false };
+      if (await isMuted("save", siteOf(sender.tab?.url ?? frameUrl))) return { ok: true, muted: true };
       const r = await native({ cmd: "check_save", url: frameUrl, username: String(msg.username ?? ""), password: String(msg.password) });
       if (r.ok && (r.action === "create" || r.action === "update")) {
         const p: Pending = {
@@ -346,6 +367,8 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
       const site = registrableSite(sender.tab.url ?? frameUrl);
       const k = msg.pay ? payDismissKey(sender.tab.id, site) : dismissKey(sender.tab.id, site);
       await chrome.storage.session.set({ [k]: Date.now() });
+      // ✕ on the login card: this site never shows the card again (the popup can turn it back on).
+      if (!msg.pay) await setMuted("login", siteOf(sender.tab.url ?? frameUrl), true);
       return { ok: true };
     }
     // A frame with a login form answered a fill-probe: fill it only if the desktop app matches its URL.
@@ -424,9 +447,14 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
       await chrome.tabs.sendMessage(sender.tab.id, { type: "show-hint", text: String(msg.text ?? "").slice(0, 60) }, { frameId: 0 }).catch(() => {});
       return { ok: true };
     }
-    case "save-dismiss":
-      if (sender.tab?.id != null) await chrome.storage.session.remove(pendingKey(sender.tab.id));
+    case "save-dismiss": {
+      if (!fromContent || sender.tab?.id == null) return { ok: false };
+      const p = await getPending(sender.tab.id);
+      await chrome.storage.session.remove(pendingKey(sender.tab.id));
+      // 不保存 (a new login, not an update): never offer to save on this site again.
+      if (p?.action === "create") await setMuted("save", siteOf(sender.tab.url ?? p.url), true);
       return { ok: true };
+    }
 
     // ----- from the popup -----
     case "status": {
@@ -461,7 +489,29 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
       const tab = await activeTab();
       if (!tab?.url) return { ok: true, items: [] };
       const r = await native({ cmd: "find", url: tab.url });
-      return { ...r, card_page: await tabHasCardForm(tab), addr_page: await tabHasCardForm(tab, addrPageKey) };
+      const host = siteOf(tab.url);
+      return {
+        ...r,
+        card_page: await tabHasCardForm(tab),
+        addr_page: await tabHasCardForm(tab, addrPageKey),
+        muted_host: host,
+        muted_login: await isMuted("login", host),
+        muted_save: await isMuted("save", host),
+      };
+    }
+    // The popup's "turn prompts back on" for the active tab's site.
+    case "unmute-tab": {
+      const tab = await activeTab();
+      const host = siteOf(tab?.url ?? "");
+      if (!host) return { ok: false };
+      await setMuted("login", host, false);
+      await setMuted("save", host, false);
+      if (tab?.id != null) {
+        await chrome.storage.session.remove(dismissKey(tab.id, registrableSite(tab.url!)));
+        // A reload right after this should show the card at once, not wait out the lookup gap.
+        for (const k of lastLookup.keys()) if (k.startsWith(`${tab.id}|`)) lastLookup.delete(k);
+      }
+      return { ok: true };
     }
     case "fill-card-tab": {
       const tab = await activeTab();

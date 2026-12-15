@@ -385,6 +385,23 @@ async function render() {
   app.append(h("div", { className: "bar" }, appBtn, search, genBtn), h("div", { className: "panes" }, list, right));
 
   const site = await send({ type: "find-tab" });
+  // Prompts turned off on this site (✕ on the login card / 不保存): say so and allow turning them back on.
+  if (site.muted_login || site.muted_save) {
+    const box = h("div", { className: "update" });
+    const what = site.muted_login && site.muted_save ? t("popup.mutedBoth") : site.muted_login ? t("popup.mutedLogin") : t("popup.mutedSave");
+    box.append(
+      h("div", { className: "uh" }, t("popup.mutedHere", { site: site.muted_host ?? "", what })),
+      h(
+        "div",
+        { className: "ua" },
+        h("button", {
+          textContent: t("popup.unmute"),
+          onclick: () => send({ type: "unmute-tab" }).then((r) => (r?.ok ? (box.remove(), toast(t("popup.unmuted"))) : undefined)),
+        }),
+      ),
+    );
+    app.insertBefore(box, app.lastElementChild);
+  }
   const siteItems: Item[] = site.ok ? site.items : [];
   const siteIds = new Set(siteItems.map((i) => i.id));
   let selectedId = "";

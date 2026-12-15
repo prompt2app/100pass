@@ -369,6 +369,49 @@ async function cardDismiss(env) {
   await new Promise((r) => setTimeout(r, 2500));
   check("card: not offered again on the same site within 10 min", (await uiTexts(page.mainFrame(), ".card .t")).length === 0);
   await page.close();
+  // ✕ turns the card off for this site for good: a new tab (no per-tab cooldown) shows no card either.
+  const page2 = await env.context.newPage();
+  await page2.goto(`${env.base}/modal`);
+  await page2.bringToFront();
+  await new Promise((r) => setTimeout(r, 2500));
+  check("card: ✕ keeps the site muted in a new tab", (await uiTexts(page2.mainFrame(), ".card .t")).length === 0);
+  // The popup says so and 恢复提示 turns the card back on.
+  const [sw] = env.context.serviceWorkers();
+  await sw.evaluate(() => chrome.action.openPopup());
+  const bcdp = await rawcdp.connect(env.userData);
+  const has = await waitFor(async () => (await rawcdp.evalIn(bcdp, "popup.html", "[...document.querySelectorAll('button')].some(b=>b.textContent==='恢复提示')")) === true, 5000);
+  check("card: popup offers 恢复提示 on the muted site", !!has);
+  await rawcdp.evalIn(bcdp, "popup.html", "[...document.querySelectorAll('button')].find(b=>b.textContent==='恢复提示')?.click()");
+  const off = await waitFor(async () => ((await sw.evaluate(() => chrome.storage.local.get("mute:login")))["mute:login"] ?? []).length === 0, 3000);
+  check("card: 恢复提示 clears the mute", !!off);
+  await rawcdp.evalIn(bcdp, "popup.html", "window.close()").catch(() => {});
+  await page2.reload();
+  await page2.bringToFront();
+  check("card: offered again after 恢复提示", !!(await waitFor(async () => (await uiTexts(page2.mainFrame(), ".card .t")).length > 0, 6000)));
+  await page2.close();
+}
+
+// 14b. 不保存 on a new login: this site never offers to save again.
+async function saveNever(env) {
+  const tryLogin = async (user) => {
+    const page = await env.context.newPage();
+    await page.goto(`${env.base}/spa`);
+    await page.fill("#u", user);
+    await page.fill("#p", "Brand-New-Pw-9");
+    await page.click("#go");
+    return page;
+  };
+  const page = await tryLogin("never1@example.com");
+  const bar = await waitFor(async () => (await uiTexts(page.mainFrame(), ".bar .t")).length > 0, 6000);
+  check("save-never: save bar appears", !!bar);
+  if (bar) await uiClick(page.mainFrame(), ".bar .btn", 0);
+  await page.close();
+  const page2 = await tryLogin("never2@example.com");
+  await new Promise((r) => setTimeout(r, 3000));
+  check("save-never: no save bar after 不保存", (await uiTexts(page2.mainFrame(), ".bar .t")).length === 0);
+  await page2.close();
+  const [sw] = env.context.serviceWorkers();
+  await sw.evaluate(() => chrome.storage.local.remove(["mute:save", "mute:login"]));
 }
 
 // 15. locked vault: the card says so and 解锁 opens the desktop app.
@@ -923,7 +966,7 @@ async function cardNotOnLogin(env) {
   await page.close();
 }
 
-const ALL = { queryFormNoMenu, cardBilling, cardAddressSection, cardAddressSectionFrames, addressCn, addressEnPopup, addressNotFeedback, cardMenu, cardFloating, cardCn, cardCvvHints, cardFramesPopup, cardNotOnLogin, bastionCard, bastionMenu, bastionPhoneToken, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveDivButton, saveOnLeave, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
+const ALL = { queryFormNoMenu, cardBilling, cardAddressSection, cardAddressSectionFrames, addressCn, addressEnPopup, addressNotFeedback, cardMenu, cardFloating, cardCn, cardCvvHints, cardFramesPopup, cardNotOnLogin, bastionCard, bastionMenu, bastionPhoneToken, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, saveNever, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveDivButton, saveOnLeave, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
 const OPTIONAL = { csdnReal };
 
 (async () => {
