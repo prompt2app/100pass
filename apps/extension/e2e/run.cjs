@@ -355,7 +355,7 @@ async function cardOthers(env) {
   await page.close();
 }
 
-// 14. ✕ hides the card and it is not offered again on the same site for 10 minutes.
+// 14. ✕ hides the card and it is not offered again on that page.
 async function cardDismiss(env) {
   const page = await env.context.newPage();
   await page.goto(`${env.base}/modal`);
@@ -365,11 +365,11 @@ async function cardDismiss(env) {
   await uiClick(top, ".card .x", 0);
   check("card: ✕ removes the card", !!(await waitFor(async () => (await uiTexts(top, ".card .t")).length === 0, 2000)));
   const tip = await waitFor(async () => (await uiTexts(top, ".toast")).join(""), 2000);
-  check("card: ✕ says the site won't be prompted again", String(tip).includes("不再弹登录卡片"), String(tip));
+  check("card: ✕ says the site won't be prompted again", String(tip).includes("这个页面以后不再弹登录卡片"), String(tip));
   await page.goto(`${env.base}/modal`);
   await page.bringToFront();
   await new Promise((r) => setTimeout(r, 2500));
-  check("card: not offered again on the same site within 10 min", (await uiTexts(page.mainFrame(), ".card .t")).length === 0);
+  check("card: not offered again on the same page", (await uiTexts(page.mainFrame(), ".card .t")).length === 0);
   await page.close();
   // ✕ turns the card off for this site for good: a new tab (no per-tab cooldown) shows no card either.
   const page2 = await env.context.newPage();
@@ -391,6 +391,35 @@ async function cardDismiss(env) {
   await page2.bringToFront();
   check("card: offered again after 恢复提示", !!(await waitFor(async () => (await uiTexts(page2.mainFrame(), ".card .t")).length > 0, 6000)));
   await page2.close();
+}
+
+// 14c. business forms (data source, 新增用户): no card, no save prompt; ✕ elsewhere leaves the login page alone.
+async function businessForms(env) {
+  for (const path of ["/datasource", "/add-user"]) {
+    const page = await env.context.newPage();
+    await page.goto(`${env.base}${path}`);
+    await page.bringToFront();
+    await new Promise((r) => setTimeout(r, 2500));
+    check(`business ${path}: no login card`, (await uiTexts(page.mainFrame(), ".card .t")).length === 0);
+    await page.fill("#u", "root");
+    await page.fill("#p", "Db-Password-1");
+    await page.click("#ok");
+    await new Promise((r) => setTimeout(r, 2500));
+    check(`business ${path}: no save prompt`, (await uiTexts(page.mainFrame(), ".bar .t")).length === 0);
+    await page.close();
+  }
+  // ✕ on one page of the site, then its login page in the same tab: the card is still offered there.
+  const page = await env.context.newPage();
+  await page.goto(`${env.base}/modal`);
+  await page.bringToFront();
+  await waitFor(async () => (await uiTexts(page.mainFrame(), ".card .t")).length > 0, 6000);
+  await uiClick(page.mainFrame(), ".card .x", 0);
+  await page.goto(`${env.base}/plain`);
+  await page.bringToFront();
+  check("mute: ✕ on another page leaves the login page's card", !!(await waitFor(async () => (await uiTexts(page.mainFrame(), ".card .t")).length > 0, 6000)));
+  await page.close();
+  const [sw] = env.context.serviceWorkers();
+  await sw.evaluate(() => chrome.storage.local.remove(["mute:save", "mute:login"]));
 }
 
 // 14b. 不保存 on a new login: this site never offers to save again.
@@ -972,7 +1001,7 @@ async function cardNotOnLogin(env) {
   await page.close();
 }
 
-const ALL = { queryFormNoMenu, cardBilling, cardAddressSection, cardAddressSectionFrames, addressCn, addressEnPopup, addressNotFeedback, cardMenu, cardFloating, cardCn, cardCvvHints, cardFramesPopup, cardNotOnLogin, bastionCard, bastionMenu, bastionPhoneToken, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, saveNever, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveDivButton, saveOnLeave, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
+const ALL = { queryFormNoMenu, cardBilling, cardAddressSection, cardAddressSectionFrames, addressCn, addressEnPopup, addressNotFeedback, cardMenu, cardFloating, cardCn, cardCvvHints, cardFramesPopup, cardNotOnLogin, bastionCard, bastionMenu, bastionPhoneToken, bastionMenuChoice, bastionSplit, bastionPopup,  csdnLikeSubmit, csdnLikePopupDiv, csdnLikeCaptchaHint, submitPlain, submitReactNoForm, submitTwoStep, captchaNoSubmit, plainForm, reactForm, crossOriginModal, crossSiteModal, twoStep, autofocus, popupFill, topCard, cardOthers, cardDismiss, saveNever, businessForms, cardLocked, lateModal, noLoginPage, noHammer, saveSpa, saveDivButton, saveOnLeave, saveIframe, menuDoesNotBlockPage, thirdPartyNoMenu };
 const OPTIONAL = { csdnReal };
 
 (async () => {

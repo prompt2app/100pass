@@ -89,14 +89,29 @@ async function getPending(tabId: number): Promise<Pending | null> {
 
 const dismissKey = (tabId: number, site: string) => `dismissed:${tabId}:${site}`;
 
-// ----- sites the user turned prompts off for (✕ on the login card, 不保存 on the save prompt) -----
-// Kept in chrome.storage.local by host name (www. stripped), so other pages of the same site still prompt.
+// ----- where the user turned prompts off (✕ on the login card, 不保存 on the save prompt) -----
+// Kept in chrome.storage.local. ✕ turns the card off for that one page (host + path, and the hash route
+// of single-page apps), so the site's real login page still offers the card; 不保存 is for the whole host.
 // The popup shows a "prompts are off here" line with a button that turns them back on.
 type MuteKind = "login" | "save";
 const muteKey = (kind: MuteKind) => `mute:${kind}`;
 async function mutedHosts(kind: MuteKind): Promise<string[]> {
   const v = (await chrome.storage.local.get(muteKey(kind)))[muteKey(kind)];
-  return Array.isArray(v) ? v.filter((h): h is string => typeof h === "string") : [];
+  // Login entries are pages ("host/path"); host-only ones were written by 0.1.17–0.1.18 and are dropped.
+  return Array.isArray(v) ? v.filter((h): h is string => typeof h === "string" && (kind !== "login" || h.includes("/"))) : [];
+}
+/** The page a login-card mute is for: host (www. stripped) + path, plus the route of a #/ hash router. */
+function pageOf(url: string): string {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^www\./, "");
+    if (!host) return "";
+    const path = u.pathname.replace(/\/+$/, "") || "/";
+    const route = u.hash.startsWith("#/") ? (u.hash.slice(1).split("?")[0] ?? "").replace(/\/+$/, "") : "";
+    return `${host}${path}${route ? "#" + route : ""}`;
+  } catch {
+    return "";
+  }
 }
 async function isMuted(kind: MuteKind, host: string): Promise<boolean> {
   return !!host && (await mutedHosts(kind)).includes(host);
@@ -199,7 +214,7 @@ async function offerCard(tabId: number, frameUrl: string, topUrl: string, otp: b
   if (now - (lastLookup.get(key) ?? 0) < LOOKUP_GAP_MS) return { ok: true, throttled: true };
   lastLookup.set(key, now);
 
-  if (await isMuted("login", siteOf(topUrl))) return { ok: true, muted: true };
+  if (await isMuted("login", pageOf(topUrl))) return { ok: true, muted: true };
   const site = registrableSite(topUrl);
   const dk = dismissKey(tabId, site);
   const dismissedAt = ((await chrome.storage.session.get(dk))[dk] as number | undefined) ?? 0;
@@ -365,10 +380,11 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
     case "card-dismiss": {
       if (!fromContent || sender.frameId !== 0 || sender.tab?.id == null) return { ok: false };
       const site = registrableSite(sender.tab.url ?? frameUrl);
-      const k = msg.pay ? payDismissKey(sender.tab.id, site) : dismissKey(sender.tab.id, site);
-      await chrome.storage.session.set({ [k]: Date.now() });
-      // ✕ on the login card: this site never shows the card again (the popup can turn it back on).
-      if (!msg.pay) await setMuted("login", siteOf(sender.tab.url ?? frameUrl), true);
+      // Payment card: quiet on this site for 10 minutes. The login card is muted for its page only (below),
+      // so the site's login page still offers it.
+      if (msg.pay) await chrome.storage.session.set({ [payDismissKey(sender.tab.id, site)]: Date.now() });
+      // ✕ on the login card: this page never shows the card again (the popup can turn it back on).
+      if (!msg.pay) await setMuted("login", pageOf(sender.tab.url ?? frameUrl), true);
       return { ok: true };
     }
     // A frame with a login form answered a fill-probe: fill it only if the desktop app matches its URL.
@@ -495,7 +511,7 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
         card_page: await tabHasCardForm(tab),
         addr_page: await tabHasCardForm(tab, addrPageKey),
         muted_host: host,
-        muted_login: await isMuted("login", host),
+        muted_login: await isMuted("login", pageOf(tab.url)),
         muted_save: await isMuted("save", host),
       };
     }
@@ -504,7 +520,7 @@ async function handle(msg: any, sender: chrome.runtime.MessageSender): Promise<u
       const tab = await activeTab();
       const host = siteOf(tab?.url ?? "");
       if (!host) return { ok: false };
-      await setMuted("login", host, false);
+      await setMuted("login", pageOf(tab!.url!), false);
       await setMuted("save", host, false);
       if (tab?.id != null) {
         await chrome.storage.session.remove(dismissKey(tab.id, registrableSite(tab.url!)));

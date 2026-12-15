@@ -116,6 +116,33 @@ const routes = {
       `<h3>blog host page</h3><p>login modal below is a cross-origin iframe</p>
 <div class="overlay"><iframe id="login" src="http://passport.pass100test.localhost:${h.port}/embed-login" width="320" height="260"></iframe></div>`
     ),
+  // A logged-in admin page: "新增数据源" modal with the database's user name and password (not a login).
+  "/datasource": () =>
+    page(
+      "datasource",
+      `<h3>数据源管理</h3><button>退出</button>
+<div class="ant-modal" role="dialog"><div class="ant-modal-title">新增数据源</div>
+<form id="ds">
+<label>数据源名称 <input id="dn" placeholder="请输入自定义名字"></label>
+<label>数据源类型 <select id="dt"><option>MySQL</option></select></label>
+<label>驱动类 <input id="dd" placeholder="请填写驱动类"></label>
+<label>数据源地址 <input id="da" placeholder="请填写数据源地址"></label>
+<label>用户名 <input id="u" placeholder="请填写用户名"></label>
+<label>密码 <input id="p" type="password" placeholder="请填写密码"></label>
+<button type="button">测试连接</button><button id="ok" type="button">确定</button>
+</form></div>`
+    ),
+  // Admin "新增用户": many boxes and a password for someone else's account (not a login).
+  "/add-user": () =>
+    page(
+      "add-user",
+      `<h3>用户管理</h3>
+<div role="dialog"><h4>新增用户</h4>
+<input id="u" placeholder="用户账号"><input placeholder="用户姓名"><input placeholder="手机号码">
+<input placeholder="电子邮箱"><input placeholder="工号"><input placeholder="部门">
+<input id="p" type="password" placeholder="密码"><button id="ok" type="button">确定</button>
+</div>`
+    ),
   "/two-step": () =>
     page(
       "two-step",

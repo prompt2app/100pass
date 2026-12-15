@@ -167,6 +167,45 @@ function run() {
     );
   }
 
+  // ---------- business forms (not logins) ----------
+  // A password box in a form that saves business data — a data source / database connection, a mail or
+  // SSH server, "新增用户" in an admin page — is not the user logging in: no card, no save prompt, no menu.
+  const CONFIG_RE = /数据源|数据库|驱动|jdbc|driver|database|连接地址|测试连接|端口|\bport\b|\bhost\b|主机|schema|smtp|pop3|imap|ftp|ssh|redis|mysql|oracle|postgres|sql ?server|mongodb|api ?key|secret ?key|access ?key|webhook|代理|proxy/i;
+  const AUTH_WORDS_RE = /登录|登 录|登陆|log ?in|sign ?in|注册|sign ?up|register|create account|忘记密码|forgot/i;
+  const SKIP_COUNT_TYPES = ["hidden", "checkbox", "radio", "submit", "button", "image", "reset", "file", "range", "color"];
+  /** The form or dialog a field belongs to (a modal's title sits outside its <form>). */
+  function formScope(i: HTMLElement): HTMLElement {
+    const dialog = i.closest<HTMLElement>("dialog, [role=dialog], [aria-modal=true], .ant-modal, .el-dialog, .modal, .arco-modal, .n-modal, .t-dialog");
+    if (dialog) return dialog;
+    const form = (i as HTMLInputElement).form ?? i.closest("form");
+    if (form) return form;
+    let e: HTMLElement | null = i.parentElement;
+    for (let d = 0; e && d < 6; d++, e = e.parentElement) {
+      if (e.querySelectorAll("input, select, textarea").length >= 3) return e;
+    }
+    return i.parentElement ?? i;
+  }
+  const businessCache = new WeakMap<HTMLElement, { at: number; v: boolean }>();
+  function isBusinessForm(i: HTMLElement): boolean {
+    const scope = formScope(i);
+    const c = businessCache.get(scope);
+    if (c && Date.now() - c.at < 1000) return c.v;
+    let v = false;
+    if (scope !== document.body && scope !== document.documentElement) {
+      const text = `${(scope.innerText ?? "").slice(0, 3000)} ${[...scope.querySelectorAll("input")].map((x) => attrs(x)).join(" ")}`;
+      if (!AUTH_WORDS_RE.test(text)) {
+        const others = [...scope.querySelectorAll<HTMLElement>("input, select, textarea")].filter((x) => {
+          if (x instanceof HTMLInputElement && (SKIP_COUNT_TYPES.includes(x.type) || x.type === "password")) return false;
+          return visible(x) || x.closest(".ant-select, .el-select") != null;
+        });
+        // A login has a username and maybe a captcha besides the password: 5+ other boxes is a data form.
+        v = CONFIG_RE.test(text) || others.length >= 5;
+      }
+    }
+    businessCache.set(scope, { at: Date.now(), v });
+    return v;
+  }
+
   /** The username field that belongs with a password field: the closest preceding text input. */
   function usernameFor(pw: HTMLInputElement): HTMLInputElement | null {
     const scope = pw.form ?? document;
@@ -835,6 +874,7 @@ function run() {
    */
   function isLoginField(t: EventTarget | null): t is HTMLInputElement {
     if (!(t instanceof HTMLInputElement) || !visible(t) || isCardField(t) || isAddrField(t)) return false;
+    if (isBusinessForm(t)) return false;
     if (t.type === "password") return true;
     if (t.readOnly || t.disabled || NOT_USER.test(attrs(t)) || t.closest("[role=search], search")) return false;
     const ac = (t.autocomplete ?? "").toLowerCase();
@@ -890,11 +930,11 @@ function run() {
   let reportTimer = 0;
   let lastSig = "";
   function loginSignature(): string {
-    const pw = passwordFields().filter(shown);
+    const pw = passwordFields().filter((p) => shown(p) && !isBusinessForm(p));
     const otp = otpFields().filter(shown);
     // A username box alone counts only as a real first login step; next to a password box any counts.
     return [...document.querySelectorAll<HTMLInputElement>("input")]
-      .filter((i) => pw.includes(i) || otp.includes(i) || (shown(i) && looksLikeUsername(i) && !isOtpField(i) && (pw.length > 0 || usernameStep(i))))
+      .filter((i) => pw.includes(i) || otp.includes(i) || (shown(i) && looksLikeUsername(i) && !isOtpField(i) && !isBusinessForm(i) && (pw.length > 0 || usernameStep(i))))
       .map((i) => `${i.type}:${i.name}:${i.id}:${isOtpField(i) ? "otp" : ""}`)
       .join("|");
   }
@@ -1343,7 +1383,7 @@ function run() {
   }
   function capture(form: ParentNode | null) {
     const pw = passwordFields(form ?? document).find((p) => valueOf(p));
-    if (!pw) return;
+    if (!pw || isBusinessForm(pw)) return;
     // Sign-up / change-password forms: use the last (new / confirm) password field.
     const all = passwordFields(pw.form ?? document).filter((p) => valueOf(p));
     const password = (all.length >= 2 ? valueOf(all.at(-1)!) : undefined) ?? valueOf(pw);
@@ -1363,7 +1403,7 @@ function run() {
       const t = e.target;
       if (!e.isTrusted || !(t instanceof HTMLInputElement)) return;
       if (t.type === "password") {
-        if (isOtpField(t) || isCardField(t)) return;
+        if (isOtpField(t) || isCardField(t) || isBusinessForm(t)) return;
         typedPw.set(t, t.value);
         typed = { pw: t, username: usernameFor(t)?.value ?? "", password: t.value };
       } else if (typed && typed.pw.isConnected && usernameFor(typed.pw) === t) {
