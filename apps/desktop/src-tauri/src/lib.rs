@@ -542,6 +542,18 @@ fn list_tags(state: State<Shared>) -> CmdResult<Vec<(String, usize)>> {
     with(&state, |s| s.vault.tags())
 }
 
+/// Rename a tag on every item; a name that is already a tag merges the two. Returns how many items changed.
+#[tauri::command]
+fn rename_tag(state: State<Shared>, from: String, to: String) -> CmdResult<usize> {
+    with(&state, |s| s.vault.rename_tag(&from, &to))
+}
+
+/// Remove a tag from every item (the items stay). Returns how many items changed.
+#[tauri::command]
+fn delete_tag(state: State<Shared>, tag: String) -> CmdResult<usize> {
+    with(&state, |s| s.vault.delete_tag(&tag))
+}
+
 #[tauri::command]
 fn item_totp(state: State<Shared>, id: String) -> CmdResult<TotpCode> {
     with(&state, |s| {
@@ -1175,6 +1187,8 @@ pub fn run() {
             empty_trash,
             item_history,
             list_tags,
+            rename_tag,
+            delete_tag,
             item_totp,
             generate_password,
             generate_passphrase,

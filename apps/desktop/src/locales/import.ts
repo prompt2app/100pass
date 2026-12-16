@@ -2,9 +2,9 @@
 // Keep the three tables in sync: same keys, same {placeholders}.
 const zh = {
   "import.title": "导入",
-  "import.intro": "从其它密码管理器导入。文件是明文的，导入完成后请删除它。导入全程在本机完成，不联网。",
+  "import.intro": "从其它密码管理器导入，也可以导入自己整理的 Excel、Word、PDF 账号表。文件是明文的，导入完成后请删除它。导入全程在本机完成，不联网。",
   "import.source": "来源",
-  "import.fileFilter": "导出文件",
+  "import.fileFilter": "可以导入的文件",
   "import.pickFile": "选择文件…",
   "import.reselect": "重新选择文件",
   "import.busy": "处理中…",
@@ -68,15 +68,15 @@ const zh = {
   "import.src.keeper.howto": "导出为 CSV。Keeper 的 CSV 没有表头，会按列顺序读取，请在预览里核对。",
   "import.src.roboform.label": "RoboForm",
   "import.src.roboform.howto": "在导出功能里选 CSV。",
-  "import.src.other.label": "其他 CSV / JSON",
-  "import.src.other.howto": "带标题、用户名、密码或网址列的 CSV，或 JSON 导出，都可以尝试。",
+  "import.src.other.label": "其他 CSV / Excel / Word / PDF",
+  "import.src.other.howto": "自己整理的账号表：Excel、Word、PDF、CSV 里带「名称、账号、密码、网址」表头的表格，或者写成「账号：…」「密码：…」的文字（Word、PDF、TXT）；其他软件导出的 CSV / JSON 也可以尝试。扫描的 PDF、旧版 .doc 和设了打开密码的文件不能导入。",
 } as Record<string, string>;
 
 const en: Record<string, string> = {
   "import.title": "Import",
-  "import.intro": "Import from another password manager. The file is in plain text, so delete it once the import is done. Everything happens on this computer, with no network access.",
+  "import.intro": "Import from another password manager, or from your own list of accounts in Excel, Word or PDF. The file is in plain text, so delete it once the import is done. Everything happens on this computer, with no network access.",
   "import.source": "Source",
-  "import.fileFilter": "Export file",
+  "import.fileFilter": "Files that can be imported",
   "import.pickFile": "Choose file…",
   "import.reselect": "Choose a different file",
   "import.busy": "Working…",
@@ -140,15 +140,15 @@ const en: Record<string, string> = {
   "import.src.keeper.howto": "Export as CSV. Keeper's CSV has no header row, so columns are read by position; check the preview.",
   "import.src.roboform.label": "RoboForm",
   "import.src.roboform.howto": "In the export feature, choose CSV.",
-  "import.src.other.label": "Other CSV / JSON",
-  "import.src.other.howto": "A CSV with title, username, password or URL columns, or a JSON export, can be tried.",
+  "import.src.other.label": "Other CSV / Excel / Word / PDF",
+  "import.src.other.howto": "Your own list of accounts: a table in Excel, Word, PDF or CSV with a header row such as “Name, Username, Password, URL”, or text with lines such as “Username: …” and “Password: …” (Word, PDF, TXT). CSV or JSON exports from other apps can be tried too. Scanned PDFs, old .doc files and files with an open password can't be imported.",
 };
 
 const ja: Record<string, string> = {
   "import.title": "インポート",
-  "import.intro": "他のパスワードマネージャーからインポートします。ファイルは平文です。インポートが完了したら削除してください。インポートはすべてこのコンピューター内で行われ、ネットワークには接続しません。",
+  "import.intro": "他のパスワードマネージャーや、自分でまとめた Excel・Word・PDF のアカウント一覧からインポートします。ファイルは平文です。インポートが完了したら削除してください。インポートはすべてこのコンピューター内で行われ、ネットワークには接続しません。",
   "import.source": "インポート元",
-  "import.fileFilter": "エクスポートファイル",
+  "import.fileFilter": "インポートできるファイル",
   "import.pickFile": "ファイルを選択…",
   "import.reselect": "ファイルを選び直す",
   "import.busy": "処理中…",
@@ -212,8 +212,8 @@ const ja: Record<string, string> = {
   "import.src.keeper.howto": "CSV でエクスポートしてください。Keeper の CSV にはヘッダー行がないため、列の順番で読み取ります。プレビューで確認してください。",
   "import.src.roboform.label": "RoboForm",
   "import.src.roboform.howto": "エクスポート機能で CSV を選んでください。",
-  "import.src.other.label": "その他の CSV / JSON",
-  "import.src.other.howto": "タイトル、ユーザー名、パスワード、URL の列がある CSV や、JSON のエクスポートファイルを試せます。",
+  "import.src.other.label": "その他の CSV / Excel / Word / PDF",
+  "import.src.other.howto": "自分でまとめたアカウント一覧：Excel・Word・PDF・CSV の「名前、ユーザー名、パスワード、URL」のような見出し行がある表や、「ユーザー名：…」「パスワード：…」のように書いた文章（Word・PDF・TXT）。他のアプリの CSV / JSON エクスポートも試せます。スキャンした PDF、旧形式の .doc、開くときにパスワードが必要なファイルはインポートできません。",
 };
 
 export default { zh, en, ja };

@@ -372,6 +372,51 @@ input::-webkit-caps-lock-indicator {
   color: var(--text-2);
   font-size: 12px;
 }
+/* Sidebar tags: ⋯ (rename / delete) takes the count's place on hover, or while its menu is open. */
+.tag-row {
+  position: relative;
+}
+.tag-row > button:first-child {
+  width: 100%;
+}
+.sidebar nav .tag-more {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 0 6px;
+  line-height: 20px;
+  border-radius: 4px;
+  color: var(--text-2);
+  opacity: 0;
+}
+.sidebar nav .tag-more:hover {
+  background: var(--bg-3);
+  color: var(--text);
+}
+.tag-row:hover .tag-more,
+.tag-row:focus-within .tag-more,
+.tag-row.menu-open .tag-more {
+  opacity: 1;
+}
+.tag-row:hover .count,
+.tag-row:focus-within .count,
+.tag-row.menu-open .count {
+  visibility: hidden;
+}
+.menu.tag-menu {
+  top: 100%;
+  right: 4px;
+}
+.tag-rename {
+  padding: 5px 8px;
+  font-size: 13px;
+}
+.tag-hint {
+  font-size: 12px;
+  color: var(--text-2);
+  padding: 3px 4px 4px;
+}
 .side-foot {
   display: flex;
   gap: 8px;

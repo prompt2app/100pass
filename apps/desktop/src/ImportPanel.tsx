@@ -57,7 +57,13 @@ export function ImportPanel({ toast, onImported }: { toast: Toast; onImported: (
   const pickFile = async () => {
     const picked = await open({
       multiple: false,
-      filters: [{ name: t("import.fileFilter"), extensions: ["csv", "json", "1pux", "xml", "txt"] }],
+      // Documents people keep accounts in too. An old .doc can be picked so that it gets told to be saved as .docx.
+      filters: [
+        {
+          name: t("import.fileFilter"),
+          extensions: ["csv", "json", "1pux", "xml", "txt", "xlsx", "xlsm", "xls", "xlsb", "ods", "docx", "doc", "pdf"],
+        },
+      ],
     });
     if (typeof picked !== "string") return;
     setSummary(null);

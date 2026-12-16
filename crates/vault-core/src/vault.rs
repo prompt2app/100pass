@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::account_key::AccountKey;
 use crate::crypto::{self, KdfParams, SecretKey, fill_random};
 use crate::error::{Error, Result};
+use crate::i18n::tr;
 use crate::import::ImportOp;
 use crate::model::{Item, ItemData, ItemSummary};
 use crate::url::match_score;
@@ -541,6 +542,69 @@ impl Vault {
         Ok(v)
     }
 
+    /// Rename a tag on every item that has it, trashed ones included (restoring one must not bring
+    /// the old name back). If `to` is already a tag, the two merge. Returns how many items changed.
+    pub fn rename_tag(&mut self, from: &str, to: &str) -> Result<usize> {
+        self.mk()?;
+        let to = to.trim();
+        validate_tag_name(to)?;
+        if from == to {
+            return Ok(0);
+        }
+        self.retag(from, Some(to))
+    }
+
+    /// Remove a tag from every item, trashed ones included; the items stay. Returns how many changed.
+    pub fn delete_tag(&mut self, tag: &str) -> Result<usize> {
+        self.mk()?;
+        self.retag(tag, None)
+    }
+
+    fn retag(&mut self, from: &str, to: Option<&str>) -> Result<usize> {
+        let now = now_ms();
+        let mut changed: Vec<Item> =
+            self.items.values().filter(|i| i.data.tags.iter().any(|t| t == from)).cloned().collect();
+        for item in &mut changed {
+            let mut data = std::mem::take(&mut item.data);
+            data.tags.retain(|t| t != from);
+            data.tags.extend(to.map(str::to_string));
+            item.data = normalize(data);
+            item.updated_at = now;
+        }
+        self.write_edits(&changed)?;
+        Ok(changed.len())
+    }
+
+    /// Save new versions of existing items in one transaction, each stored version going to history
+    /// first (as `update_item` does). The cache only changes after the commit.
+    fn write_edits(&mut self, items: &[Item]) -> Result<()> {
+        let blobs = items.iter().map(|i| self.encrypt_item(i)).collect::<Result<Vec<_>>>()?;
+        let now = now_ms();
+        let tx = self.db.transaction()?;
+        for (item, blob) in items.iter().zip(&blobs) {
+            tx.execute(
+                "INSERT INTO history(item_id, blob, saved_at) SELECT id, blob, ?2 FROM items WHERE id=?1",
+                params![item.id, now],
+            )?;
+            tx.execute(
+                "DELETE FROM history WHERE item_id=?1 AND seq NOT IN
+                   (SELECT seq FROM history WHERE item_id=?1 ORDER BY seq DESC LIMIT ?2)",
+                params![item.id, HISTORY_KEEP],
+            )?;
+            tx.execute(
+                "INSERT INTO items(id, blob, updated_at, deleted, dirty) VALUES(?1, ?2, ?3, 0, 1)
+                 ON CONFLICT(id) DO UPDATE SET blob=excluded.blob, updated_at=excluded.updated_at,
+                    deleted=0, dirty=1",
+                params![item.id, blob, item.updated_at],
+            )?;
+        }
+        tx.commit()?;
+        for item in items {
+            self.items.insert(item.id.clone(), item.clone());
+        }
+        Ok(())
+    }
+
     // ---------- sync support ----------
 
     /// Local records changed since the last successful push.
@@ -701,6 +765,19 @@ fn normalize(mut d: ItemData) -> ItemData {
     d.tags = tags;
     d.totp = d.totp.trim().to_string();
     d
+}
+
+/// A tag name the item editor can keep: not empty, and no comma (the tag box splits at commas).
+fn validate_tag_name(name: &str) -> Result<()> {
+    if name.is_empty() {
+        return Err(Error::Invalid(tr("标签名不能为空", "The tag name cannot be empty", "タグ名を入力してください").into()));
+    }
+    if name.contains([',', '，']) {
+        return Err(Error::Invalid(
+            tr("标签名里不能有逗号", "A tag name cannot contain a comma", "タグ名にカンマは使えません").into(),
+        ));
+    }
+    Ok(())
 }
 
 pub fn validate_master_password(pw: &str) -> Result<()> {
@@ -864,6 +941,65 @@ mod tests {
         v.lock();
         v.unlock("password1", &ak).unwrap();
         assert_eq!(v.all_items().unwrap().len(), 2, "batch is persisted");
+    }
+
+    fn tagged(title: &str, tags: &[&str]) -> ItemData {
+        ItemData { title: title.into(), tags: tags.iter().map(|t| t.to_string()).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn rename_tag_changes_every_item_including_trash_and_merges_into_existing() {
+        let mut v = Vault::open_in_memory().unwrap();
+        let ak = v.create_account("", "password1", KdfParams::insecure_for_tests()).unwrap();
+        let a = v.create_item(tagged("A", &["工作", "导入自 其他 CSV / JSON"])).unwrap().id;
+        let b = v.create_item(tagged("B", &["导入自 其他 CSV / JSON"])).unwrap().id;
+        let c = v.create_item(tagged("C", &["资讯发布"])).unwrap().id;
+        let d = v.create_item(tagged("D", &["导入自 其他 CSV / JSON"])).unwrap().id;
+        v.trash(&d).unwrap();
+
+        // "工作" already exists: the imported tag merges into it (A ends up with it once).
+        assert_eq!(v.rename_tag("导入自 其他 CSV / JSON", " 工作 ").unwrap(), 3);
+        assert_eq!(v.get(&a).unwrap().data.tags, vec!["工作"]);
+        assert_eq!(v.get(&b).unwrap().data.tags, vec!["工作"]);
+        assert_eq!(v.get(&c).unwrap().data.tags, vec!["资讯发布"]);
+        assert_eq!(v.get(&d).unwrap().data.tags, vec!["工作"], "restoring a trashed item must not bring the old name back");
+        assert_eq!(v.tags().unwrap(), vec![("工作".to_string(), 2), ("资讯发布".to_string(), 1)]);
+        // Like any edit: the previous version is kept, and the change is persisted.
+        assert_eq!(v.history(&b).unwrap()[0].data.tags, vec!["导入自 其他 CSV / JSON"]);
+        assert!(v.history(&c).unwrap().is_empty(), "items without the tag are not touched");
+        v.lock();
+        v.unlock("password1", &ak).unwrap();
+        assert_eq!(v.get(&b).unwrap().data.tags, vec!["工作"]);
+    }
+
+    #[test]
+    fn delete_tag_removes_it_from_items_but_keeps_the_items() {
+        let mut v = Vault::open_in_memory().unwrap();
+        v.create_account("", "password1", KdfParams::insecure_for_tests()).unwrap();
+        let a = v.create_item(tagged("A", &["视频发布", "工作"])).unwrap().id;
+        let b = v.create_item(tagged("B", &["视频发布"])).unwrap().id;
+        assert_eq!(v.delete_tag("视频发布").unwrap(), 2);
+        assert_eq!(v.get(&a).unwrap().data.tags, vec!["工作"]);
+        assert!(v.get(&b).unwrap().data.tags.is_empty());
+        assert_eq!(v.tags().unwrap(), vec![("工作".to_string(), 1)]);
+        assert_eq!(v.delete_tag("视频发布").unwrap(), 0, "a tag nobody has changes nothing");
+    }
+
+    #[test]
+    fn rename_tag_rejects_names_the_editor_cannot_keep_and_changes_nothing() {
+        let mut v = Vault::open_in_memory().unwrap();
+        v.create_account("", "password1", KdfParams::insecure_for_tests()).unwrap();
+        let a = v.create_item(tagged("A", &["工作"])).unwrap().id;
+        // The editor splits tags at commas, so a name with one would fall apart on the next save.
+        for bad in ["", "   ", "工作, 生活", "工作，生活"] {
+            assert!(matches!(v.rename_tag("工作", bad), Err(Error::Invalid(_))), "{bad:?}");
+        }
+        assert_eq!(v.get(&a).unwrap().data.tags, vec!["工作"]);
+        assert!(v.history(&a).unwrap().is_empty());
+        assert_eq!(v.rename_tag("工作", "工作").unwrap(), 0, "same name: nothing to do");
+        v.lock();
+        assert!(matches!(v.rename_tag("工作", "生活"), Err(Error::Locked)));
+        assert!(matches!(v.delete_tag("工作"), Err(Error::Locked)));
     }
 
     #[test]

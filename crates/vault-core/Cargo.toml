@@ -8,7 +8,11 @@ argon2 = "0.6.0"
 chacha20poly1305 = "0.11.0"
 csv = "1.4.0"
 quick-xml = "0.42"
-zip = { version = "8", default-features = false, features = ["deflate"] }
+# Same major version as calamine's, so only one copy is built.
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
+# Spreadsheets (.xlsx / .xls / .ods) and PDF documents people keep their accounts in.
+calamine = "0.40"
+lopdf = { version = "0.48", default-features = false }
 data-encoding = "2.11.1"
 getrandom = "0.4.3"
 hkdf = "0.13.0"

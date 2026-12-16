@@ -12,7 +12,12 @@ use crate::i18n::{tr, trf};
 use crate::model::{Field, ItemData, ItemKind};
 use crate::url::host_of;
 
-const TITLE: &[&str] = &["name", "title", "account", "item_name", "名称", "网站名称"];
+// Chinese names are what people type as headers in their own spreadsheets (Excel, WPS, Word tables).
+const TITLE: &[&str] = &[
+    "name", "title", "account", "item_name", "名称", "网站名称", "标题", "平台", "平台名称", "网站名", "系统", "系统名称",
+    "应用", "应用名称", "站点", "站点名称",
+];
+/// In priority order: when several are filled, the first is the username and the others are kept as fields.
 const USER: &[&str] = &[
     "username",
     "login_username",
@@ -20,11 +25,25 @@ const USER: &[&str] = &[
     "login",
     "user",
     "user_name",
-    "email",
     "用户名",
     "账号",
+    "帐号",
+    "账户",
+    "帐户",
+    "登录名",
+    "登录账号",
+    "登录帐号",
+    "登录用户名",
+    "用户",
+    "用户账号",
+    "email",
+    "邮箱",
+    "电子邮箱",
+    "手机号",
+    "手机号码",
+    "手机",
 ];
-const PASS: &[&str] = &["password", "login_password", "pass", "pwd", "密码"];
+const PASS: &[&str] = &["password", "login_password", "pass", "pwd", "passwd", "密码", "登录密码", "口令"];
 const URL: &[&str] = &[
     "url",
     "login_uri",
@@ -36,11 +55,18 @@ const URL: &[&str] = &[
     "matchurl",
     "网址",
     "网站",
+    "链接",
+    "登录地址",
+    "登录网址",
+    "网站地址",
+    "网页",
+    "地址",
+    "域名",
 ];
 const TOTP: &[&str] = &["totp", "login_totp", "otpauth", "otp", "one_time_password"];
-const NOTES: &[&str] = &["note", "notes", "extra", "comments", "comment", "备注"];
+const NOTES: &[&str] = &["note", "notes", "extra", "comments", "comment", "备注", "说明", "描述", "备注信息", "备忘"];
 const FAV: &[&str] = &["favorite", "fav"];
-const TAGS: &[&str] = &["tags", "folder", "group", "grouping", "category", "vault"];
+const TAGS: &[&str] = &["tags", "folder", "group", "grouping", "category", "vault", "分类", "分组", "类别", "标签", "文件夹"];
 const KIND: &[&str] = &["type"];
 const ARCHIVED: &[&str] = &["archived"];
 const TRASHED: &[&str] = &["trashed", "deleted"];
@@ -58,6 +84,11 @@ const IGNORED: &[&str] = &[
     "timecreated",
     "timelastused",
     "timepasswordchanged",
+    // Row numbers in people's own tables.
+    "序号",
+    "编号",
+    "no.",
+    "#",
 ];
 const SECRET_HINTS: &[&str] = &[
     "cvv",
@@ -71,10 +102,38 @@ const SECRET_HINTS: &[&str] = &[
 ];
 
 fn norm(h: &str) -> String {
-    h.trim()
-        .trim_start_matches('\u{feff}')
-        .to_lowercase()
-        .replace([' ', '-'], "_")
+    let h = h.trim().trim_start_matches('\u{feff}').trim_end_matches([':', '：', '*']).trim();
+    // "名  称" / "账 号": Chinese headers padded with spaces to line up.
+    if h.chars().any(|c| c > '\u{2e80}') {
+        return h.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
+    }
+    h.to_lowercase().replace([' ', '-'], "_")
+}
+
+/// A row naming at least two known columns, one of them a username or password column: the header of a table
+/// in a document (Word, Excel, PDF), where the table may start below a caption.
+pub(super) fn is_table_header(cells: &[String]) -> bool {
+    let n: Vec<String> = cells.iter().map(|c| norm(c)).collect();
+    let has = |aliases: &[&str]| n.iter().any(|x| aliases.contains(&x.as_str()));
+    let kinds = [TITLE, USER, PASS, URL, NOTES, TOTP].iter().filter(|a| has(a)).count();
+    kinds >= 2 && (has(USER) || has(PASS))
+}
+
+/// A username or password column: a line of a table filling one of these is a row of its own.
+pub(super) fn is_login_column(cell: &str) -> bool {
+    let n = norm(cell);
+    USER.contains(&n.as_str()) || PASS.contains(&n.as_str())
+}
+
+/// The items in the rows under a table header, read like a CSV file with that header. A row repeating the
+/// header (a table going on over a page break) is skipped.
+pub(super) fn table_items(header: &[String], rows: &[Vec<String>], source: Source) -> Vec<ItemData> {
+    let map = Map::new(header.to_vec());
+    let same_as_header = |r: &Vec<String>| r.len() == header.len() && r.iter().zip(header).all(|(a, b)| norm(a) == norm(b));
+    rows.iter()
+        .filter(|r| !same_as_header(r))
+        .filter_map(|r| row_item(&map, &StringRecord::from(r.clone()), source))
+        .collect()
 }
 
 /// Detect the source from header signatures. Order matters: more specific signatures first.
@@ -205,6 +264,11 @@ fn is_true(s: &str) -> bool {
     )
 }
 
+/// "https://a.com", "a.com", "192.168.1.1:8080" are addresses; "百度网盘" or "CSDN" in a 网站 column is a site name.
+fn looks_like_url(s: &str) -> bool {
+    s.contains("://") || s.contains('.') || s.contains(':')
+}
+
 fn split_urls(s: &str) -> impl Iterator<Item = String> + '_ {
     s.split(['\n', ',', ' ', '\t'])
         .map(str::trim)
@@ -239,7 +303,8 @@ fn parse_bitwarden_fields(s: &str, fields: &mut Vec<Field>, notes: &mut String) 
 }
 
 fn row_item(m: &Map, rec: &StringRecord, source: Source) -> Option<ItemData> {
-    let title = cell(rec, m.title).to_string();
+    let mut title = cell(rec, m.title).to_string();
+    let mut fields = vec![];
     let username = m
         .users
         .iter()
@@ -247,11 +312,29 @@ fn row_item(m: &Map, rec: &StringRecord, source: Source) -> Option<ItemData> {
         .find(|s| !s.is_empty())
         .unwrap_or("")
         .to_string();
+    // Other login columns (an e-mail next to the account name ...) are kept, not dropped.
+    for &i in &m.users {
+        let v = cell(rec, Some(i));
+        if !v.is_empty() && v != username && !fields.iter().any(|f: &Field| f.value == v) {
+            fields.push(Field { name: m.raw[i].trim().to_string(), value: v.into(), secret: false });
+        }
+    }
     // Passwords are taken verbatim: leading or trailing spaces can be real.
     let password = m.pass.and_then(|i| rec.get(i)).unwrap_or("").to_string();
     let mut urls: Vec<String> = vec![];
     for &i in &m.urls {
-        for u in split_urls(rec.get(i).unwrap_or("")) {
+        let all: Vec<String> = split_urls(rec.get(i).unwrap_or("")).collect();
+        if !all.is_empty() && !all.iter().any(|u| looks_like_url(u)) {
+            // A site name typed into the 网站 column: the title, or kept as a field next to a real title.
+            let name = cell(rec, Some(i));
+            if title.is_empty() {
+                title = name.to_string();
+            } else {
+                fields.push(Field { name: m.raw[i].trim().to_string(), value: name.into(), secret: false });
+            }
+            continue;
+        }
+        for u in all {
             if !urls.contains(&u) {
                 urls.push(u);
             }
@@ -269,7 +352,6 @@ fn row_item(m: &Map, rec: &StringRecord, source: Source) -> Option<ItemData> {
     if is_true(cell(rec, m.trashed)) {
         tags.push(tr("回收站", "Trash", "ゴミ箱").into());
     }
-    let mut fields = vec![];
     for &i in &m.field_cols {
         let v = rec.get(i).unwrap_or("").trim();
         if !v.is_empty() {
@@ -626,6 +708,44 @@ mod tests {
         let partial = "name,url,username\nA,a.example,u\n";
         let q = parse_ok(partial, None);
         assert_eq!(q.items[0].password, "");
+    }
+
+    #[test]
+    fn chinese_spreadsheet_headers() {
+        let p = parse_ok("平台,登录地址,帐号,登录密码,说明\nCSDN,https://passport.csdn.net,zhangsan,pw1,公司号\n", None);
+        let i = &p.items[0];
+        assert_eq!((i.title.as_str(), i.username.as_str(), i.password.as_str(), i.notes.as_str()), ("CSDN", "zhangsan", "pw1", "公司号"));
+        assert_eq!(i.urls, vec!["https://passport.csdn.net"]);
+        assert!(i.fields.is_empty(), "every column was understood");
+        // A phone number is the login when there is no account column.
+        let p = parse_ok("网站名称,手机号,密码\nB站,13800000000,pw\n", None);
+        assert_eq!(p.items[0].username, "13800000000");
+    }
+
+    #[test]
+    fn a_second_login_column_is_kept_as_a_field() {
+        let p = parse_ok("name,url,username,email,password\nShop,shop.example,me,me@x.y,pw\n", None);
+        assert_eq!(p.items[0].username, "me");
+        assert_eq!(p.items[0].fields, vec![Field { name: "email".into(), value: "me@x.y".into(), secret: false }]);
+        // The same value twice is not repeated.
+        let p = parse_ok("name,username,email,password\nShop,me@x.y,me@x.y,pw\n", None);
+        assert!(p.items[0].fields.is_empty());
+    }
+
+    #[test]
+    fn a_site_name_in_the_website_column_is_the_title_not_a_url() {
+        let p = parse_ok("网站,账号,密码\n百度网盘,user1,pw\n", None);
+        assert_eq!(p.items[0].title, "百度网盘");
+        assert!(p.items[0].urls.is_empty());
+        // With a name column as well, the site name is kept as a field.
+        let p = parse_ok("名称,网站,账号,密码\n网盘,百度,user1,pw\n", None);
+        assert_eq!(p.items[0].title, "网盘");
+        assert!(p.items[0].urls.is_empty());
+        assert_eq!(p.items[0].fields, vec![Field { name: "网站".into(), value: "百度".into(), secret: false }]);
+        // Real addresses stay addresses.
+        let p = parse_ok("网站,账号,密码\npan.baidu.com,user1,pw\n192.168.1.1:8080,admin,pw\n", None);
+        assert_eq!(p.items[0].urls, vec!["pan.baidu.com"]);
+        assert_eq!(p.items[1].urls, vec!["192.168.1.1:8080"]);
     }
 
     #[test]

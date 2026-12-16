@@ -6,7 +6,8 @@ use crate::i18n::tr;
 /// Largest export we accept. Real vaults are far smaller; this guards memory use.
 pub const MAX_IMPORT_BYTES: usize = 100 * 1024 * 1024;
 
-pub fn decode(bytes: &[u8]) -> Result<String> {
+/// Any import file: at most [`MAX_IMPORT_BYTES`].
+pub fn check_size(bytes: &[u8]) -> Result<()> {
     if bytes.len() > MAX_IMPORT_BYTES {
         return Err(Error::Import(
             tr(
@@ -17,6 +18,11 @@ pub fn decode(bytes: &[u8]) -> Result<String> {
             .into(),
         ));
     }
+    Ok(())
+}
+
+pub fn decode(bytes: &[u8]) -> Result<String> {
+    check_size(bytes)?;
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         return utf8(rest);
     }

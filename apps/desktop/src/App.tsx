@@ -446,6 +446,19 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
   };
   const isActive = (label: string) => view.type === "list" && view.label === label;
 
+  // Bumped after a tag is renamed or deleted, so the open item shows its new tags.
+  const [itemRev, setItemRev] = useState(0);
+  /** A tag was renamed (`to`) or deleted (`to` null) in the sidebar: a list of that tag follows it. */
+  const afterTagChange = (from: string, to: string | null) => {
+    setItemRev((r) => r + 1);
+    if (view.type === "list" && view.filter.tag === from) {
+      // Changing the view reloads the list; reloading here too would race it with the old filter.
+      setView(to ? { type: "list", filter: { ...view.filter, tag: to }, label: `#${to}` } : { type: "list", filter: {}, label: t("app.nav.all") });
+    } else {
+      reload();
+    }
+  };
+
   return (
     <div className="layout">
       <aside className="sidebar">
@@ -474,13 +487,16 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
           })}
           {tags.length > 0 && <div className="nav-title">{t("app.nav.tags")}</div>}
           {tags.map(([tag, n]) => (
-            <button
+            <TagNav
               key={tag}
-              className={isActive(`#${tag}`) ? "active" : ""}
-              onClick={() => go({ type: "list", filter: { tag }, label: `#${tag}` })}
-            >
-              <span className="nav-label"><NavIcon name="tag" /><span className="nav-text">{tag}</span></span> <span className="count">{n}</span>
-            </button>
+              tag={tag}
+              count={n}
+              active={isActive(`#${tag}`)}
+              tags={tags.map(([x]) => x)}
+              toast={toast}
+              onOpen={() => go({ type: "list", filter: { tag }, label: `#${tag}` })}
+              onChanged={afterTagChange}
+            />
           ))}
           <div className="nav-title">{t("app.nav.tools")}</div>
           <button className={view.type === "audit" ? "active" : ""} onClick={() => go({ type: "audit" })}>
@@ -589,7 +605,7 @@ function MainScreen({ status, toast, onLocked }: { status: Status; toast: Toast;
               />
             ) : selected ? (
               <ItemView
-                key={selected}
+                key={`${selected}:${itemRev}`}
                 id={selected}
                 cardBrand={items.find((i) => i.id === selected)?.card_brand ?? null}
                 toast={toast}
@@ -649,6 +665,161 @@ function NewItemButton({ onPick, kind }: { onPick: (k: ItemKind) => void; kind: 
               {kindLabel[k]}
             </button>
           ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A tag in the sidebar. A click lists its items; ⋯ (or a right-click) offers 重命名 / 删除标签, which change the tag
+ * on every item at once. A double-click renames too. Renaming to an existing tag merges the two, which takes Enter;
+ * leaving the box saves a plain rename only.
+ */
+function TagNav({
+  tag,
+  count,
+  active,
+  tags,
+  toast,
+  onOpen,
+  onChanged,
+}: {
+  tag: string;
+  count: number;
+  active: boolean;
+  /** Every tag name, to see when a rename merges into an existing tag. */
+  tags: string[];
+  toast: Toast;
+  onOpen: () => void;
+  /** After a rename (`to` = the new name) or a delete (`to` = null). */
+  onChanged: (from: string, to: string | null) => void;
+}) {
+  const [menu, setMenu] = useState(false);
+  /** The rename box's text; null when not renaming. */
+  const [name, setName] = useState<string | null>(null);
+  const row = useRef<HTMLDivElement>(null);
+  const busy = useRef(false);
+  // Whether the rename box is open, as a ref: a blur fired while the box goes away (after Escape or a save)
+  // runs an old handler, which must not save again.
+  const renaming = useRef(false);
+  const startRename = () => {
+    setMenu(false);
+    renaming.current = true;
+    setName(tag);
+  };
+  const closeRename = () => {
+    renaming.current = false;
+    setName(null);
+  };
+
+  useEffect(() => {
+    if (!menu) return;
+    const outside = (e: MouseEvent) => {
+      if (!row.current?.contains(e.target as Node)) setMenu(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenu(false);
+    };
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", outside);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [menu]);
+
+  const target = name?.trim() ?? "";
+  const invalid = /[,，]/.test(target);
+  const merges = target !== tag && tags.includes(target);
+
+  /** `enter`: saved with Enter. Leaving the box (blur) cancels what Enter would have to confirm. */
+  const save = async (enter: boolean) => {
+    if (busy.current || !renaming.current) return;
+    if (!target || target === tag) return closeRename();
+    if (invalid || (merges && !enter)) {
+      // Enter on a bad name keeps the box open with its hint; leaving the box drops the edit.
+      if (!enter) closeRename();
+      return;
+    }
+    busy.current = true;
+    try {
+      await api.renameTag(tag, target);
+      closeRename();
+      toast(t(merges ? "app.tags.merged" : "app.tags.renamed", { tag: target }));
+      onChanged(tag, target);
+    } catch (e) {
+      toast(errText(e), true);
+    } finally {
+      busy.current = false;
+    }
+  };
+
+  const remove = async () => {
+    setMenu(false);
+    if (!window.confirm(t("app.tags.confirmDelete", { tag, n: count }))) return;
+    try {
+      await api.deleteTag(tag);
+      toast(t("app.tags.deleted", { tag }));
+      onChanged(tag, null);
+    } catch (e) {
+      toast(errText(e), true);
+    }
+  };
+
+  if (name !== null) {
+    return (
+      <div className="tag-row">
+        <input
+          className="tag-rename"
+          value={name}
+          autoFocus
+          spellCheck={false}
+          aria-label={t("app.tags.rename")}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              void save(true);
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              closeRename();
+            }
+          }}
+          onBlur={() => void save(false)}
+        />
+        {invalid ? (
+          <div className="tag-hint error-text">{t("app.tags.noComma")}</div>
+        ) : merges ? (
+          <div className="tag-hint">{t("app.tags.mergeHint", { tag: target })}</div>
+        ) : null}
+      </div>
+    );
+  }
+  return (
+    <div
+      ref={row}
+      className={`tag-row${menu ? " menu-open" : ""}`}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setMenu(true);
+      }}
+    >
+      <button className={active ? "active" : ""} onClick={onOpen} onDoubleClick={startRename}>
+        <span className="nav-label"><NavIcon name="tag" /><span className="nav-text">{tag}</span></span> <span className="count">{count}</span>
+      </button>
+      <button className="tag-more" title={t("app.tags.manage")} aria-label={t("app.tags.manage")} aria-haspopup="menu" onClick={() => setMenu(!menu)}>
+        ⋯
+      </button>
+      {menu && (
+        <div className="menu tag-menu" role="menu">
+          <button role="menuitem" onClick={startRename}>
+            {t("app.tags.rename")}
+          </button>
+          <button role="menuitem" className="danger" onClick={() => void remove()}>
+            {t("app.tags.delete")}
+          </button>
         </div>
       )}
     </div>
